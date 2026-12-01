@@ -14,6 +14,8 @@ use Drupal\Core\Plugin\Context\ContextProviderInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\flag\FlagService;
 use Drupal\token\TokenEntityMapperInterface;
+use Drupal\Core\Render\RendererInterface;
+use Drupal\Core\Config\ConfigFactoryInterface;
 
 /**
  * Extend Content Moderation Notifications service.
@@ -42,16 +44,16 @@ class EPANotification extends Notification {
    *   The module handler service.
    * @param \Drupal\content_moderation_notifications\NotificationInformationInterface $notification_information
    *   The notification information service.
+   * @param \Drupal\Core\Render\RendererInterface $renderer
+   *   The renderer service.
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
+   *   The config factory interface
    * @param \Drupal\token\TokenEntityMapperInterface $token_entity_mappper
    *   The token entity mapper service.
-   * @param \Drupal\Core\Plugin\Context\ContextProviderInterface $context_provider
-   *   The context provider for group.
-   * @param \Drupal\flag\FlagService|null $flag_service
-   *   The flag service.
    */
-  public function __construct(NotificationInterface $notification, AccountInterface $current_user, EntityTypeManagerInterface $entity_type_manager, MailManagerInterface $mail_manager, ModuleHandlerInterface $module_handler, NotificationInformationInterface $notification_information, TokenEntityMapperInterface $token_entity_mappper = NULL, ContextProviderInterface $context_provider, FlagService $flag_service = NULL) {
+  public function __construct(NotificationInterface $notification, AccountInterface $current_user, EntityTypeManagerInterface $entity_type_manager, MailManagerInterface $mail_manager, ModuleHandlerInterface $module_handler, NotificationInformationInterface $notification_information, RendererInterface $renderer, ConfigFactoryInterface $config_factory, TokenEntityMapperInterface $token_entity_mapper = NULL) {
     $this->notificationService = $notification;
-    parent::__construct($current_user, $entity_type_manager, $mail_manager, $module_handler, $notification_information, $token_entity_mappper, $context_provider, $flag_service);
+    parent::__construct($current_user, $entity_type_manager, $mail_manager, $module_handler, $notification_information, $renderer, $config_factory, $token_entity_mapper);
   }
 
   /**
