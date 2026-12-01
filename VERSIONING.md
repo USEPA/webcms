@@ -248,6 +248,50 @@ npx semantic-release --dry-run
 FORCE_VERSION=v3.1.0 npx semantic-release
 ```
 
+## Enterprise Deployment Architecture
+
+For comprehensive information about the deployment pipeline, image promotion strategy, and rollback procedures, see [Deployment Architecture](docs/DEPLOYMENT_ARCHITECTURE.md).
+
+### Key Concepts
+
+**Immutable Artifacts**: Container images are built once on `staging` branch and promoted to production without rebuilding.
+
+**Image Multi-Tagging**: Each release gets multiple tags pointing to the same image digest:
+- `staging-a1b2c3d4` (build identifier)
+- `2.14.3` (full semantic version)
+- `2.14` (minor version)
+- `2` (major version)
+- `latest` (most recent release)
+
+**Tag-Driven Deployments**: Production deployments are triggered by git tags, not manual pipeline triggers.
+
+### Deployment Flow (Automated)
+
+1. **Development → Dev**
+   - Merge PR to `development` branch
+   - Pipeline builds images → `development-$SHA`
+   - Automatic deployment to dev environment
+
+2. **Development → Stage**
+   - Merge `development` → `staging` via PR
+   - Pipeline builds images → `staging-$SHA`
+   - Security scans (SAST, Prisma Cloud)
+   - Automatic deployment to stage environment
+   - QA validation
+
+3. **Stage → Production**
+   - Merge `staging` → `main` via PR
+   - Pipeline analyzes commits, creates semver tag (e.g., `v2.14.3`)
+   - Re-tags staging images with semver (`2.14.3`, `latest`)
+   - Tag push triggers production deployment pipeline
+   - Manual approval required
+   - Zero-downtime rolling deployment
+
+4. **Rollback**
+   - Trigger pipeline on previous version tag
+   - Or revert ECS task definition to previous version
+   - No rebuild required
+
 ## References
 
 - [Semantic Versioning 2.0.0](https://semver.org/)
@@ -255,6 +299,7 @@ FORCE_VERSION=v3.1.0 npx semantic-release
 - [semantic-release Documentation](https://semantic-release.gitbook.io/)
 - [Keep a Changelog](https://keepachangelog.com/)
 - [Git Workflow](docs/GIT_WORKFLOW.md)
+- [Deployment Architecture](docs/DEPLOYMENT_ARCHITECTURE.md)
 
 ## Questions?
 
