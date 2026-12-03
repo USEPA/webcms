@@ -35,43 +35,36 @@ how each branch maps onto the pipeline.
 
 ## Goals
 
-1. Keep `main` always releasable and aligned with production.
+1. Identify production by its approved release manifest and successful deployment,
+   not by assuming the application main branch is deployed.
 2. Ensure every change is validated in the dev environment (`development`
    branch) before moving to stage or production.
 3. Provide a lightweight, repeatable promotion path:
-   **feature → development → staging → main**.
+   **feature → development → staging → approved SemVer release → production project**.
 4. Support urgent hotfixes without blocking regular feature work.
 5. Preserve a clear audit trail: any commit in production can be traced back to
    the review, the stage validation, and the release tag that shipped it.
 
 ## Branch Roles
 
-| Branch | Purpose | Deployment Target | Notes |
-|--------|---------|-------------------|-------|
-| `main` | Production source of truth | Production (manual pipeline trigger) | Locked; release merges and hotfixes only. See [Branch Protection](#branch-protection-configuration). |
-| `staging` | Stage/staging code | Stage environment | Mirrors upcoming production; runs full security scans. |
-| `development` | Active integration branch | Dev environment | All feature work branches from here. Triggers the standard dev pipeline (`push-dev.sh`). |
-| `feature/*`, `bugfix/*` | Short-lived work branches | None directly | Always branch from `development` and open PRs back into `development`. |
-| `hotfix/*` | Urgent fixes for prod | Main & staging | Created from `main`, merged back to all branches after release. |
-
-`main`, `staging`, and `development` are **long-lived** branches that map
-one-to-one onto a deployed environment. Everything else is **short-lived** and
-should be deleted after merge.
+- development: active integration; dev deployment through the GitLab mirror.
+- staging: candidate builds, security review and English/Spanish QA.
+- Protected GitHub vMAJOR.MINOR.PATCH tag: exact approved staging commit; the
+  mirrored tag pipeline publishes its release manifest without rebuilding.
+- main: retained application branch; not currently the production trigger or a
+  reliable indicator of deployed source. Branch reconciliation is separate work.
+- Short-lived feature/bugfix branches: branch from development and PR back there.
+- Production configuration: independent GitLab drupalcloudproduction repository
+  on protected master, selecting application artifacts with RELEASE_VERSION.
 
 ## The Promotion Path at a Glance
 
-```
-  feature/* ─┐
-  bugfix/*  ─┼─▶ development ──▶ staging ──▶ main
-             │   (dev env)      (stage env)  (production)
-  hotfix/* ──┘ (branches from main; back-merged to all)
-```
+Feature PR -> development -> staging build/deploy -> candidate approval ->
+GitHub SemVer tag -> mirrored release publication -> production registry copy ->
+manual production applies -> Drush updates and verification.
 
-- **Forward promotion** uses merge commits so each environment advance is a
-  single, identifiable merge.
-- **Back-merge** (`main → development`) keeps the integration branch from
-  drifting behind production. It is automated; see
-  [Automated Back-Merge](#automated-back-merge).
+GitHub remains authoritative for application source and tags. Never create
+release tags only in the GitLab mirror. See [Versioning](../VERSIONING.md).
 
 ## Issue Tracking (Jira)
 
@@ -106,7 +99,7 @@ item.
 |------|---------|-------------|-----------|---------|
 | `feature/` | New functionality | `development` | `development` | `feature/WEBCMS-412-alert-banner` |
 | `bugfix/` | Non-urgent bug fixes | `development` | `development` | `bugfix/WEBCMS-418-menu-breakpoint` |
-| `hotfix/` | Urgent production fixes | `main` | `main` | `hotfix/WEBCMS-431-xss-patch` |
+| `hotfix/` | Urgent production fixes | Deployed release SHA | Coordinated staging review | `hotfix/WEBCMS-431-xss-patch` |
 
 Guidelines:
 
@@ -148,82 +141,30 @@ Guidelines:
    - Target branch: `development`.
    - Fill out the [pull request template](../.github/pull_request_template.md)
      completely, including the tracking issue link and manual-test evidence.
-   - After merge, trigger `./push-dev.sh --skip-build` for fast validation in
+   - After merge, trigger `./scripts/push-dev.sh --skip-build` for fast validation in
      the dev environment.
    - Resolve review feedback. Merge with **squash or rebase** to keep
      `development` history clean.
-5. **Promote to Stage (`staging`)** — *EPA staff only*
-   - On the release cadence, update the theme library versions to match the new version string (pattern `vYYYY.MM.DD`). Do this to all libraries in `epa_theme.libraries.yml` except for the `svgxuse` library.
-      - We do this step to have more granular control over the versioning of the theme CSS & JS.
-   - Merge `development` → `staging`.
-   - Create a new tag with the following pattern `vYYYY.MM.DD`.
-   - [Create a new Release](https://github.com/USEPA/webcms/releases), leaving the release notes as default to pull in all the commit messages merged to staging.
-      - Check the `Set as pre-release` checkbox and uncheck the `Set as the latest release` checkbox.
-   - Push to `staging` to run the full stage pipeline (security scans included).
-6. **Promote to Production (`main`)** — *EPA staff only*
-   - After stage sign-off, follow the
-     [Stage-to-Production Promotion Checklist](#stage-to-production-promotion-checklist).
-   - The release manager tags the release on `staging` (see
-     [Release Tagging Process](#release-tagging-process)).
-   - Merge `staging` → `main` via PR (merge commit), then trigger the production
-     pipeline.
-   - The production pipeline **does not rebuild images** — it promotes the same
-     images tested on stage (build once, deploy many).
-7. **Back-merge to `development`**
-   - After a production release, merge `main` → `development` using a **merge
-     commit** (not rebase).
-   - An automated CI job opens this PR; see
-     [Automated Back-Merge](#automated-back-merge).
-   - If the auto-PR has conflicts, resolve manually:
-     ```bash
-     git checkout development
-     git pull origin development
-     git merge origin/main
-     # Resolve conflicts, then push
-     git push origin development
-     ```
+5. **Promote to Stage** — EPA staff: merge development into staging through a
+   reviewed PR and run its pipeline. Complete both language deployments, Drush
+   updates, security review and QA. Approve release:candidate for that pipeline.
+6. **Publish the application release** — tag the exact approved commit in GitHub
+   with a protected stable SemVer tag, sync the mirror and approve release:publish.
+7. **Deploy production** — use RELEASE_VERSION in the separate production
+   repository. Review plans, approve both language applies and verify updates and
+   application health. No application main merge or rebuild is required.
 
 ## Hotfix Flow
 
-Hotfixes bypass the normal `development → staging → main` promotion path to get
-urgent fixes into production quickly. **EPA staff only** for the merge and
-deploy steps.
+Start from the source commit recorded in the running production release manifest,
+not an assumed main HEAD. Implement/review the fix, then arrange an isolated
+staging build, security review and QA without pulling in unapproved integration
+changes. The hotfix must receive its own approved candidate and SemVer tag before
+production promotion. This implementation does not offer an untested hotfix
+bypass. Merge the fix back through reviewed PRs into development/staging as needed.
 
-1. **Branch from `main`**
-   ```bash
-   git checkout main
-   git pull origin main
-   git checkout -b hotfix/<issue-description>
-   ```
-2. **Implement and validate locally**
-   - Fix the issue and test with `ddev drush deploy -y` and
-     `ddev drush config:status`.
-   - Follow the same code-quality checks as any other PR.
-3. **Open a PR targeting `main`**
-   - Requires at least one maintainer approval.
-   - The PR description should explain the urgency and exactly what is broken in
-     production.
-4. **Merge into `main`** (merge commit, do not squash).
-5. **Tag and deploy to production**
-   - The release manager tags the hotfix on `main` (see
-     [Release Tagging Process](#release-tagging-process)).
-   - Sync the GitLab mirror (manual sync — do not wait for auto-sync).
-   - Trigger the production pipeline manually on GitLab (`main` branch).
-   - Monitor the pipeline to completion and verify the production site.
-6. **Sync the fix to `staging` and `development`**
-   - Cherry-pick or merge the hotfix into `staging`:
-     ```bash
-     git checkout staging
-     git pull origin staging
-     git cherry-pick <hotfix-merge-commit-sha>
-     git push origin staging
-     ```
-   - The automated back-merge job opens a PR from `main` → `development`. If it
-     does not cover the fix (e.g., due to conflicts), cherry-pick into
-     `development` manually.
-   - **All three long-lived branches (`main`, `staging`, `development`) must
-     contain the hotfix before the next sprint cycle.**
-7. **Communicate** — announce the hotfix and its deployment in #webcms-dev.
+Coordinate the target branches and any release freeze with the release manager;
+never retarget an existing release tag.
 
 ## Why Branch From `development`?
 
@@ -246,9 +187,9 @@ The merge method is deliberate and differs by the kind of merge:
 |-------|--------|-----|
 | Feature/bugfix PR → `development` | **Squash or rebase** | Keeps a clean, linear history on the integration branch. |
 | `development` → `staging` | **Merge commit** | A release maps to one identifiable merge. |
-| `staging` → `main` | **Merge commit** | Preserves the exact stage-tested state as a single production merge. |
-| Hotfix → `main` | **Merge commit** (never squash) | Keeps the hotfix commits intact for cherry-picking to `staging`/`development`. |
-| `main` → `development` (back-merge) | **Merge commit** (not rebase, not fast-forward) | Preserves commit hashes on `development` so no one's local branch is invalidated; the merge commit is the audit trail for when production state synced back. |
+| `staging` → `main` (when reconciled) | **Merge commit** | Branch maintenance, not a deployment trigger. |
+| Hotfix → coordinated staging review | **Merge commit** | Preserve the reviewed fix and release provenance. |
+| `main` → `development` (when needed) | **Merge commit** | Preserve commit history without treating main as the deployed release. |
 
 ## Commit Message Convention
 
@@ -283,7 +224,7 @@ claim in it.
 
 ## Pull Request Guidelines
 
-- **Target branches:** Feature/bugfix work → `development`; hotfixes → `main`.
+- **Target branches:** Feature/bugfix work → `development`; coordinate hotfix staging review with the release manager.
 - **Use the template:** Fill out the
   [pull request template](../.github/pull_request_template.md), including the
   tracking issue link.
@@ -306,75 +247,35 @@ claim in it.
 
 ## Release Cadence & Coordination
 
-- **Daily dev deploys:** Merge PRs into `development` as they are approved. Use
-  skip-build for quick iterations; run one full build per day or after any
-  dependency change.
-- **Stage deploys:** At least once per sprint (or as needed). Merge
-  `development` → `staging`, let the stage pipeline run, and perform QA.
-- **Production deploys:** After stage QA sign-off, follow the
-  [Stage-to-Production Promotion Checklist](#stage-to-production-promotion-checklist).
-  The release manager tags the release on `staging` and triggers the production
-  pipeline on GitLab after merging to `main`.
-- **Back-merge:** After each production release, immediately merge
-  `main` → `development` (merge commit). An automated CI job opens this PR.
+Merge development work through normal reviews. Promote a release candidate to
+staging for security review and QA. EPA release staff approve candidate capture,
+GitHub tagging and release publication. Production operators select that version
+in the separate deployment project and approve its Terraform applies. Record
+actual deployment results; creating a release tag does not mean it is running.
 
 ## Release Tagging Process
 
-The release manager (Michael Hessling) creates the release tag on `staging`
-**before** merging to `main`. The tag marks the exact commit whose Docker images
-were built and tested on stage — this is the audit trail linking what was tested
-to what gets deployed.
-
-**Tag format:** `vYYYY.MM.DD` (for example, `v2026.04.09`). For multiple
-same-day releases, append a sequence number: `v2026.04.09.2`.
-
-**Steps:**
-
-1. Confirm stage QA is complete and sign-off is received.
-2. Tag the release on `staging`:
-   ```bash
-   git checkout staging
-   git pull origin staging
-   git tag -a vYYYY.MM.DD -m "Release vYYYY.MM.DD: <brief summary>"
-   git push origin vYYYY.MM.DD
-   ```
-3. Merge `staging` → `main` via PR (merge commit).
-4. Sync the GitLab mirror and trigger the production pipeline on GitLab (`main`
-   branch). The production pipeline promotes the images built from the tagged
-   staging commit — no rebuild.
+Use stable SemVer vMAJOR.MINOR.PATCH (for example v1.2.3), selected by the release
+manager. After release:candidate succeeds, create an annotated protected tag in
+GitHub at its exact source SHA. Mirror the tag and approve release:publish.
+It refuses candidates from different commits and conflicting version mappings.
+No main merge is required, no release is rebuilt, and there is no automatic
+version-bump or changelog commit. See [Versioning](../VERSIONING.md) for the full
+procedure and [Deployment Architecture](DEPLOYMENT_ARCHITECTURE.md) for setup.
 
 ## Stage-to-Production Promotion Checklist
 
-Follow this checklist when promoting from stage to production. **All steps are
-EPA staff only.**
-
-**Pre-Promotion:**
-
-- [ ] Stage QA is complete
-- [ ] Stakeholder sign-off received
-- [ ] No outstanding critical bugs on stage
-- [ ] If a freeze is needed, initiate the [Freeze Protocol](#freeze-protocol)
-- [ ] Announce the planned production deployment in #webcms-dev
-
-**Promotion:**
-
-- [ ] Release manager tags the release on `staging` (see
-      [Release Tagging Process](#release-tagging-process))
-- [ ] Create PR: `staging` → `main` on GitHub
-- [ ] Review the PR — verify it contains only the expected changes
-- [ ] Merge the PR using a merge commit (do not squash)
-- [ ] Sync the GitLab mirror
-- [ ] Trigger the production pipeline manually on GitLab (`main` branch)
-- [ ] Monitor the pipeline to completion
-
-**Post-Promotion:**
-
-- [ ] Verify the production site is healthy (smoke test key pages and workflows)
-- [ ] Confirm the ECS service updated in the AWS Console
-- [ ] Merge the automated back-merge PR (`main` → `development`); resolve
-      conflicts if any
-- [ ] Announce deployment complete in #webcms-dev
-- [ ] If a freeze was in effect, lift it
+- Confirm the candidate's source SHA, staging pipeline, all three image digests,
+  both language applies/updates, security findings and QA sign-off.
+- Confirm backups and database/configuration migration/rollback compatibility.
+- Approve release:candidate, then create the protected GitHub SemVer tag at that
+  exact SHA. Sync tags and approve release:publish in the mirror.
+- Run the production repository's protected master pipeline with RELEASE_VERSION
+  and no CONTAINER_SHA. Confirm trusted manifest and digest-preserving promotion.
+- Review saved Terraform plans and approve English and Spanish deployments.
+- Verify Drush completion, ECS task digests/health and key application workflows.
+- Record/announce the deployed release and production pipeline. Reconcile source
+  branches through reviewed PRs as needed, without moving published tags.
 
 ## Freeze Protocol
 
@@ -394,69 +295,25 @@ release.
 **During the freeze:**
 
 1. QA and validation happen on the `staging` (stage) environment.
-2. Critical fixes follow the [hotfix flow](#hotfix-flow): branch from `main` or
-   `staging`, fix, PR, merge.
+2. Critical fixes follow the [hotfix flow](#hotfix-flow): start from the deployed
+   release SHA and arrange an isolated reviewed staging candidate.
 3. All hotfixes merged during the freeze must be communicated in #webcms-dev.
 
 **Lifting the freeze:**
 
 1. The production release is deployed and verified.
-2. Back-merge `main` → `development` (merge commit) to incorporate freeze-period
-   hotfixes.
+2. Merge approved freeze-period fixes into development/staging through reviewed
+   PRs without moving published release tags.
 3. The release manager announces the freeze is lifted in #webcms-dev.
 4. Held PRs can resume merging into `development`.
 
 ## Automated Back-Merge
 
-To prevent `development` from drifting behind `main`, a GitLab CI job
-automatically opens a GitHub PR from `main` → `development` after any push to
-`main`.
-
-**How it works:**
-
-1. When the GitLab mirror syncs a new commit on `main`, the `open-backmerge-pr`
-   CI job runs.
-2. The job checks for an existing open back-merge PR to avoid duplicates.
-3. If none exists, it creates a PR from `main` → `development` via the GitHub
-   API.
-4. The team reviews and merges the PR. If there are conflicts, a developer
-   resolves them manually.
-
-**GitLab CI job** (implemented in `.gitlab-ci.yml`):
-
-```yaml
-open-backmerge-pr:
-  stage: .post
-  image: alpine:latest
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
-  before_script:
-    - apk add --no-cache curl jq
-  script:
-    - |
-      EXISTING=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
-        "https://api.github.com/repos/USEPA/webcms/pulls?head=USEPA:main&base=development&state=open" \
-        | jq length)
-      if [ "$EXISTING" -gt 0 ]; then
-        echo "Back-merge PR already exists, skipping."
-        exit 0
-      fi
-      curl -s -X POST -H "Authorization: token $GITHUB_TOKEN" \
-        -H "Content-Type: application/json" \
-        "https://api.github.com/repos/USEPA/webcms/pulls" \
-        -d '{
-          "title": "chore: back-merge main into development",
-          "body": "Automated back-merge to sync production state into development after release.",
-          "head": "main",
-          "base": "development"
-        }'
-  allow_failure: true
-```
-
-**Required setup:**
-
-- Add `GITHUB_TOKEN` as a protected, masked CI/CD variable in GitLab
-  (Settings → CI/CD → Variables) with `repo` scope.
+The existing open-backmerge-pr job still runs on application main pushes and
+opens main -> development PRs. It is branch-maintenance automation, not evidence
+of a production deployment: the independent production project does not merge
+application main. Review whether to retain or revise it as a separate governance
+change. Do not use it to infer the running version or to block versioned promotion.
 
 ## Branch Protection Configuration
 
@@ -466,7 +323,7 @@ ensure they remain in effect.
 **To configure:** GitHub → Repository Settings → Branches → Branch protection
 rules.
 
-### `main` (production)
+### `main` (application branch; not the production pipeline)
 
 - Require a pull request before merging
   - Required approvals: **1** (maintainer)
@@ -504,7 +361,7 @@ rules.
 |------|-----|------------------|
 | Contributor | All developers and middleware engineers | Branch from `development`, open well-evidenced PRs, respond to review, keep configuration and code in sync. |
 | Maintainer / Reviewer | Repository maintainers | Review and approve PRs, enforce the merge strategy, ensure branch protection holds. |
-| Release manager | Michael Hessling | Tag releases, run the stage-to-production promotion, declare and lift freezes, trigger production pipelines. |
+| Release manager | Michael Hessling | Approve candidates, protect/tag exact release commits in GitHub, publish SemVer manifests, coordinate production approval and freezes. |
 
 Promotion to `staging` and `main`, production pipeline triggers, and release
 tagging are **EPA staff only**. Contractors and middleware engineers contribute
@@ -518,8 +375,8 @@ through `development` and PRs; they do not merge to or deploy from `staging` or
   ready, it is missing weeks of changes merged to `development`, leading to
   late-stage conflicts.
 - **Can I deploy from a feature branch?** No. Only `development` (dev) and
-  `staging` (stage) trigger automatic deployments. Production deploys from `main`
-  via a manual pipeline trigger.
+  `staging` (stage) trigger automatic deployments. Production deploys from the separate production repository on master,
+  selecting an approved application RELEASE_VERSION.
 - **What if a feature spans multiple sprints?** Periodically rebase on
   `development` to stay current with integrated work. Use feature flags for
   incomplete functionality.
