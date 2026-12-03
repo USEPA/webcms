@@ -362,11 +362,12 @@ index c94a481..df634ec 100644
 -    $this->assertText('Role always visible', 'Role <em>Role always visible</em> is printed in the UI');
 -    $this->assertNoText('Role never visible', 'Role <em>Role never visible</em> is NOT printed in the UI');
 -    $this->assertNOText('Role visible when has', 'Role <em>Role visible when has</em> is printed in the UI');
+-    $this->assertText('Role visible when not has', 'Role <em>Role visible when not has</em> is NOT printed in the UI');
 +    $this->assertSession()->pageTextContains('Roles');
 +    $this->assertSession()->pageTextContains('The roles give different permissions on the site. Please contact your site administration for more info.');
 +    $this->assertSession()->pageTextContains('Role always visible');
 +    $this->assertSession()->pageTextNotContains('Role never visible');
 +    $this->assertSession()->pageTextNotContains('Role visible when has', 'Role <em>Role visible when has</em> is printed in the UI');
-     $this->assertText('Role visible when not has', 'Role <em>Role visible when not has</em> is NOT printed in the UI');
++    $this->assertSession()->pageTextNotContains('Role visible when not has', 'Role <em>Role visible when not has</em> is NOT printed in the UI');
  
    }
