@@ -1,602 +1,208 @@
-# Deployment Architecture: Enterprise GitOps with Semantic Versioning
-
-This document describes the WebCMS deployment architecture, semantic versioning strategy, and the vision for automated release management.
-
-## Table of Contents
-
-- [Vision and Goals](#vision-and-goals)
-- [Current vs. Future State](#current-vs-future-state)
-- [Architecture Overview](#architecture-overview)
-- [Image Tagging Strategy](#image-tagging-strategy)
-- [Environment Promotion Flow](#environment-promotion-flow)
-- [Deployment Pipeline](#deployment-pipeline)
-- [Rollback Strategy](#rollback-strategy)
-- [Implementation Roadmap](#implementation-roadmap)
-
-## Vision and Goals
-
-### Primary Objectives
-
-1. **Immutable Artifacts**: Build container images once, deploy everywhere
-2. **Semantic Versioning**: Use meaningful version numbers (v2.14.3) instead of SHAs
-3. **Automated Releases**: Eliminate manual tagging and deployment steps
-4. **Traceable Deployments**: Know exactly what version is deployed in each environment
-5. **Fast Rollbacks**: Redeploy previous versions without rebuilding
-
-### Design Principles
-
-- **Build Once, Deploy Many**: Same image digest promotes through all environments
-- **Tag-Driven Deployments**: Git tags trigger production deployments, not manual pipelines
-- **Conventional Commits**: Commit messages drive version determination
-- **Zero Manual Steps**: Fully automated from commit to production deployment
-
-## Current vs. Future State
-
-### Current State (Date-Based, Manual)
-
-**Tagging**:
-- Manual tags on `staging` branch: `version-20260930`
-- Tags created before merge to `main`
-- No connection between tag and actual deployed artifacts
-
-**Image Tags**:
-- `development-$SHA` for dev environment
-- `staging-$SHA` for stage environment  
-- SHA-based, not human-readable
-- Different image for each environment (rebuild)
-
-**Deployment**:
-- Manual GitLab pipeline trigger for production
-- Manual tag creation by release manager
-- Manual changelog updates
-
-**Problems**:
-- Tags created before production merge (semantic disconnect)
-- Can't easily identify deployed version
-- Manual process prone to errors
-- SHA-based tags not meaningful
-
-### Future State (Semver, Automated)
-
-**Tagging**:
-- Automatic semver tags on `main` branch: `v2.14.3`
-- Tags created after merge from `staging`
-- Generated from conventional commits
-- Tags represent actual production releases
-
-**Image Tags**:
-- Build: `staging-$SHA` (temporary build identifier)
-- Release: `2.14.3`, `2.14`, `2`, `latest` (all point to same digest)
-- Human-readable version numbers
-- Same image promoted through all environments
-
-**Deployment**:
-- Automatic tag creation on `main` merge
-- Automatic image re-tagging with semver
-- Automatic GitHub release with changelog
-- Tag-triggered production deployment
-
-**Benefits**:
-- Clear version identification in every environment
-- Full automation eliminates human error
-- Meaningful version numbers aid debugging
-- Fast rollbacks to any previous version
-
-## Architecture Overview
-
-### High-Level Flow
-
-```
-┌──────────────┐
-│  Developer   │
-│  Local Work  │
-└──────┬───────┘
-       │ git push
-       ↓
-┌──────────────────────────────────────────────────────────┐
-│                     GitHub (Primary)                      │
-│  ┌────────────┐    ┌──────────┐    ┌──────────────┐     │
-│  │ development│───→│ staging  │───→│     main     │     │
-│  │  (dev env) │    │(stage env)│   │  (prod env)  │     │
-│  └────────────┘    └──────────┘    └──────────────┘     │
-└────────────┬──────────────┬────────────────┬─────────────┘
-             │              │                │
-             │ mirror       │ mirror         │ mirror
-             ↓              ↓                ↓
-┌────────────────────────────────────────────────────────┐
-│                   GitLab CI/CD                         │
-│  ┌────────────┐  ┌──────────────┐  ┌────────────────┐│
-│  │   Build    │→ │   Deploy     │→ │    Version     ││
-│  │   Images   │  │   to Stage   │  │  & Re-tag      ││
-│  │            │  │              │  │   (main only)  ││
-│  └────────────┘  └──────────────┘  └────────────────┘│
-└────────┬─────────────────┬────────────────┬───────────┘
-         │                 │                │
-         ↓                 ↓                ↓
-┌─────────────┐   ┌──────────────┐   ┌─────────────┐
-│  ECR Images │   │ ECS Services │   │   GitHub    │
-│             │   │              │   │  Releases   │
-│ staging-SHA │   │  Dev, Stage  │   │  v2.14.3    │
-│  → 2.14.3   │   │     Prod     │   │ + changelog │
-│  → latest   │   │              │   │             │
-└─────────────┘   └──────────────┘   └─────────────┘
-```
-
-### Component Responsibilities
-
-**GitHub (Source of Truth)**:
-- Primary git repository
-- Branch protection and PR reviews
-- Git tags (created by GitLab CI)
-- Release notes and changelog
-
-**GitLab CI/CD (Automation Engine)**:
-- Mirror of GitHub repository
-- Docker image builds
-- Terraform deployments
-- Semantic versioning automation
-- Image re-tagging
-
-**ECR (Artifact Registry)**:
-- Container image storage
-- Multi-tag support (SHA + semver)
-- Immutable image digests
-
-**ECS (Runtime)**:
-- Container orchestration
-- Rolling deployments
-- Zero-downtime updates
-
-## Image Tagging Strategy
-
-### Tagging Lifecycle
-
-```
-1. Build on staging branch:
-   staging-a1b2c3d4567890 ◄── Initial build tag (SHA-based)
-
-2. After main merge + semver tag creation:
-   staging-a1b2c3d4567890 ◄── Original tag (retained)
-   2.14.3                 ◄── Full semver tag
-   2.14                   ◄── Minor version tag
-   2                      ◄── Major version tag  
-   latest                 ◄── Latest release pointer
-
-   All tags → same image digest (sha256:abc123...)
-```
-
-### Tag Naming Conventions
-
-**Build Tags** (temporary, SHA-based):
-- Format: `{branch}-{sha}`
-- Examples: `development-a1b2c3d`, `staging-b2c3d4e`
-- Purpose: Track which commit built the image
-- Retention: Keep for audit/rollback capability
-
-**Release Tags** (permanent, semver-based):
-- Format: `{major}.{minor}.{patch}`
-- Examples: `2.14.3`, `2.14`, `2`, `latest`
-- Purpose: Human-readable version identification
-- Retention: Permanent
-
-**Special Tags**:
-- `latest`: Most recent production release
-- `{major}`: Latest patch for major version (e.g., `2` → `2.14.3`)
-- `{major}.{minor}`: Latest patch for minor version (e.g., `2.14` → `2.14.3`)
-
-### Why Multiple Tags?
-
-**Flexibility in deployment**:
-```bash
-# Exact version pinning (production)
-image: webcms-drupal:2.14.3
-
-# Minor version tracking (stage validation)
-image: webcms-drupal:2.14
-
-# Major version tracking (dev environment)
-image: webcms-drupal:2
-
-# Latest release (testing new deployments)
-image: webcms-drupal:latest
-```
-
-## Environment Promotion Flow
-
-### Development Environment
-
-**Branch**: `development`
-
-**Pipeline**:
-1. Build images → `development-$SHA`
-2. Deploy to dev ECS automatically
-3. No semver tagging (dev only)
-
-**Purpose**: Rapid iteration, frequent deployments
-
-**Image Retention**: 30 days
-
-### Staging Environment
-
-**Branch**: `staging`
-
-**Pipeline**:
-1. Build images → `staging-$SHA`
-2. Run security scans (SAST, Prisma)
-3. Deploy to stage ECS automatically
-4. QA validation
-
-**Purpose**: Pre-production testing, security validation
-
-**Image Retention**: 90 days (may become production)
-
-### Production Environment
-
-**Branch**: `main` (via tag trigger)
-
-**Pipeline**:
-1. Merge `staging` → `main` (merge commit)
-2. Semantic-release analyzes commits
-3. Creates git tag `vX.Y.Z` on GitHub
-4. Re-tags staging images with semver
-5. Tag push triggers production deployment
-6. Deploy to prod ECS (manual approval)
-
-**Purpose**: Production releases
-
-**Image Retention**: Indefinite
-
-## Deployment Pipeline
-
-### Stage 1: Build (development/staging branches)
-
-```yaml
-build:drupal:stage:
-  stage: Build
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "staging"'
-  script:
-    - build Docker images
-    - tag as staging-$CI_COMMIT_SHA
-    - push to ECR
-```
-
-**Output**: Container images in ECR with SHA-based tags
-
-### Stage 2: Deploy to Stage
-
-```yaml
-deploy:stage:apply-en:
-  stage: Deploy:Stage:Apply
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "staging"'
-  variables:
-    WEBCMS_IMAGE_TAG: staging-$CI_COMMIT_SHA
-  script:
-    - terraform apply
-    - update ECS task definition
-    - trigger rolling deployment
-```
-
-**Output**: Stage environment running SHA-tagged images
-
-### Stage 3: Version & Re-tag (main branch only)
-
-```yaml
-semantic-release:
-  stage: Version
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
-  script:
-    - analyze commits since last tag
-    - determine next version (e.g., v2.14.3)
-    - create git tag on GitHub
-    - generate changelog
-    - create GitHub release
-
-retag-release-images:
-  stage: Version
-  needs: [semantic-release]
-  script:
-    - get staging SHA from main merge commit
-    - for each image (drupal, nginx, drush):
-        - find staging-$SHA in ECR
-        - re-tag as 2.14.3
-        - re-tag as 2.14
-        - re-tag as 2
-        - re-tag as latest
-```
-
-**Output**: 
-- Git tag `v2.14.3` on GitHub `main` branch
-- ECR images multi-tagged with semver
-- GitHub release with changelog
-
-### Stage 4: Deploy to Production (tag trigger)
-
-```yaml
-deploy:prod:apply-en:
-  stage: Deploy:Prod:Apply
-  rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
-  variables:
-    WEBCMS_IMAGE_TAG: ${CI_COMMIT_TAG#v}  # Remove 'v' prefix
-  script:
-    - terraform apply
-    - update ECS task definition with version 2.14.3
-    - trigger rolling deployment
-  when: manual  # Require approval
-```
-
-**Output**: Production environment running semver-tagged images
-
-## Rollback Strategy
-
-### Scenario 1: Production Issue After Deployment
-
-**Immediate Rollback** (using ECS task definition):
-
-```bash
-# Revert ECS service to previous task definition
-aws ecs update-service \
-  --cluster webcms-prod \
-  --service webcms-prod-drupal-en \
-  --task-definition webcms-prod-drupal-en:42
-
-# Task definition :42 references previous version
-```
-
-**Time**: < 5 minutes (ECS rolling deployment)
-
-### Scenario 2: Need to Redeploy Previous Version
-
-**Tag-Based Rollback** (via GitLab pipeline):
-
-1. Find previous version tag: `git tag -l "v*"`
-2. Trigger pipeline on that tag
-3. Manual approval for production deployment
-4. ECS deploys previous version
-
-**Time**: ~10 minutes (Terraform + ECS deployment)
-
-### Scenario 3: Emergency Hotfix
-
-**Hotfix Flow**:
-
-1. Branch from `main`: `git checkout -b hotfix/critical-fix`
-2. Implement fix, commit with conventional commit
-3. PR to `main` (bypasses staging for emergencies)
-4. Merge triggers semantic-release
-5. Creates patch version: `v2.14.4`
-6. Auto-tags images, deploys to prod
-7. Cherry-pick to `staging` and `development`
-
-**Time**: As fast as code review + deployment
-
-### Version History Tracking
-
-Every production deployment is auditable:
-
-```bash
-# List all production releases
-git tag -l "v*" --sort=-version:refname
-
-# View specific release
-git show v2.14.3
-
-# See what changed between versions
-git log v2.14.2..v2.14.3 --oneline
-```
-
-## Implementation Roadmap
-
-### Phase 1: Foundation (Current - Week 1)
-
-**Status**: ✅ Complete
-
-**Deliverables**:
-- [x] `package.json` with semantic-release dependencies
-- [x] `.releaserc.json` configuration
-- [x] `VERSIONING.md` guide
-- [x] `DEPLOYMENT_ARCHITECTURE.md` (this document)
-
-**Outcome**: Team understands vision, tooling in place
-
-### Phase 2: CI/CD Automation (Week 2-3)
-
-**Status**: 🔄 In Progress
-
-**Tasks**:
-- [ ] Add `Version` stage to `.gitlab-ci.yml`
-- [ ] Implement `semantic-release` job
-- [ ] Implement `retag-release-images` job
-- [ ] Update build jobs to skip on tag events
-- [ ] Create production deployment jobs
-- [ ] Configure GitHub token in GitLab CI variables
-
-**Deliverables**:
-- Updated `.gitlab-ci.yml` with versioning automation
-- Tested image re-tagging in staging
-- Documented token setup
-
-**Outcome**: Automatic semver tagging on `main` merge
-
-### Phase 3: Production Deployment (Week 4)
-
-**Status**: ⏳ Planned
-
-**Tasks**:
-- [ ] Create production ECS infrastructure (if separate from preprod)
-- [ ] Configure production Terraform state
-- [ ] Test tag-triggered deployment in staging
-- [ ] Deploy first production release via tag
-- [ ] Validate rollback procedures
-
-**Deliverables**:
-- Production deployment jobs functional
-- Rollback playbook documented
-- Team training completed
-
-**Outcome**: Tag-based production deployments live
-
-### Phase 4: Optimization (Week 5-6)
-
-**Status**: ⏳ Planned
-
-**Tasks**:
-- [ ] Add pre-release versions (alpha, beta, rc)
-- [ ] Implement deployment notifications (Slack)
-- [ ] Add version badge to README
-- [ ] Automate old image cleanup
-- [ ] Performance tuning
-
-**Deliverables**:
-- Enhanced workflow with pre-releases
-- Automated notifications
-- Optimized image storage costs
-
-**Outcome**: Fully mature release pipeline
-
-### Phase 5: Team Adoption (Week 7+)
-
-**Status**: ⏳ Planned
-
-**Tasks**:
-- [ ] Team training on conventional commits
-- [ ] Update contribution guidelines
-- [ ] Deprecate old `version-YYYYMMDD` pattern
-- [ ] Monitor and iterate based on feedback
-
-**Deliverables**:
-- Team comfortable with new workflow
-- Old patterns deprecated
-- Continuous improvement
-
-**Outcome**: New workflow is team default
-
-## Success Metrics
-
-### Deployment Velocity
-
-- **Current**: ~1 production deployment per sprint (manual)
-- **Target**: 2-3 production deployments per sprint (automated)
-
-### Deployment Reliability
-
-- **Current**: Manual process, occasional errors
-- **Target**: Zero deployment errors from automation
-
-### Mean Time to Recovery (MTTR)
-
-- **Current**: 30+ minutes (rebuild + deploy)
-- **Target**: < 10 minutes (rollback to previous version)
-
-### Version Clarity
-
-- **Current**: "What version is in prod?" → check git log manually
-- **Target**: "What version is in prod?" → `git tag` or GitHub releases
-
-## Questions and Answers
-
-### Why not tag on staging before merging to main?
-
-**Problem**: Staging tag creates semantic disconnect.
-
-If we tag `v2.14.3` on staging, then merge to main:
-- Tag exists before production deployment
-- Tag commit SHA differs from main HEAD
-- Tag doesn't represent actual production state
-
-**Solution**: Tag on main after merge.
-
-Tag `v2.14.3` on main after staging merge:
-- Tag represents actual production commit
-- Tag and deployment happen together
-- Clear audit trail
-
-### Why re-tag images instead of building new ones?
-
-**Principle**: Build once, deploy many (immutable artifacts)
-
-If we rebuild on main:
-- Different image than what was tested on stage
-- Introduces risk of build-time variance
-- Wastes CI/CD time and resources
-
-Re-tagging:
-- Exact same image as tested on stage
-- Zero-risk promotion
-- Fast (seconds vs. minutes)
-
-### What if semantic-release determines wrong version?
-
-**Mitigation 1**: Dry-run mode
-
-```bash
-# GitLab pipeline variable
-SEMANTIC_RELEASE_DRY_RUN=true
-```
-
-**Mitigation 2**: Manual override
-
-```bash
-# GitLab pipeline variable
-FORCE_VERSION=v2.15.0
-```
-
-**Mitigation 3**: Fix commits
-
-Adjust commit types in staging before merge to main.
-
-### How do we handle breaking changes?
-
-**Convention**: Use `!` or `BREAKING CHANGE` in commit
-
-```
-feat(api)!: redesign authentication endpoints
-
-BREAKING CHANGE: OAuth endpoints moved from /auth to /v2/oauth
-```
-
-Triggers major version bump: `v2.14.3` → `v3.0.0`
-
-### Can we deploy to prod without going through staging?
-
-**Hotfix scenario**: Yes, via hotfix branch from main
-
-**Standard scenario**: No, staging validation is required
-
-This ensures:
-- Security scans run (Prisma, SAST)
-- QA validation occurs
-- Images are tested before production
-
-## Related Documentation
-
-- [Versioning Guide](../VERSIONING.md) - Semantic versioning details
-- [Git Workflow](GIT_WORKFLOW.md) - Branching and merging strategy
-- [CI/CD Pipeline](cicd-pipeline.md) - Pipeline architecture details
-- [Contributing Guide](../CONTRIBUTING.md) - Developer workflows
-
-## Glossary
-
-**Conventional Commits**: Commit message format (`feat:`, `fix:`) driving version bumps
-
-**GitOps**: Git as single source of truth for deployments
-
-**Immutable Artifacts**: Built once, never modified, deployed multiple times
-
-**Image Digest**: Cryptographic hash (SHA256) uniquely identifying container image
-
-**Image Promotion**: Adding new tags to existing image without rebuilding
-
-**Semantic Versioning (semver)**: Version numbering scheme (MAJOR.MINOR.PATCH)
-
-**Tag-Driven Deployment**: Git tags trigger production pipeline, not manual triggers
-
----
-
-**Document Version**: 1.0.0  
-**Last Updated**: 2026-12-01  
-**Maintained By**: Platform Engineering Team  
-**Questions**: #webcms-dev Slack channel
+# Deployment Architecture
+
+## Vision
+
+Select an application release by SemVer and deploy the exact staging-approved
+container bundle without rebuilding or changing its base images. Preserve
+source, build and production deployment identities separately. Automate copying
+and validation while retaining explicit release and production approvals.
+
+## Evidence and limits
+
+This guide describes the checked-in CI/Terraform/scripts, not a verified inventory
+of live GitLab settings or AWS resources. SSH access to the production remote was
+not available during review, so the local production checkout must be compared
+with the authoritative GitLab branch before rollout. Confirm the server CI config
+path/overrides, template versions, mirror behavior, permissions and actual task
+images with the operators. Local tests do not constitute deployment acceptance.
+
+Candidate capture verifies build artifacts against current ECR tags. It does not
+query ECS running tasks, independently prove which image QA exercised, or create
+a signed QA attestation. Keep staging stable during validation and verify running
+image digests for both languages before approval. Production environment health,
+vulnerability policy and database compatibility remain operator responsibilities.
+
+## Repository boundaries
+
+- GitHub `USEPA/webcms`: Drupal source, reviews, protected application tags.
+- GitLab `drupalcloud/drupalclouddeployment`: GitHub mirror, application builds,
+  staging deployments, security jobs, candidate and release manifest packages.
+- GitLab `production/drupalcloudproduction/drupalcloudproduction`: independent
+  production configuration repository, currently deploying from `master`.
+  It is not a mirror and its commit SHA is not the application source SHA.
+
+No application `main` merge is required for the implemented handoff. Existing
+main/back-merge governance can be reconciled separately; a main push does not
+prove that production was deployed. This is a pipeline-driven promotion design,
+not a claim that a GitOps reconciliation controller is installed.
+
+## Artifact flow
+
+1. The staging pipeline builds Drupal, nginx and Drush once. Each Kaniko job
+   writes its image digest as a pipeline artifact under `image-digests/stage/`.
+2. English and Spanish deployments/updates finish. After security review and QA,
+   a release approver runs `release:candidate`, which verifies those build
+   digests against `staging-<full-SHA>` tags. It stores an approved candidate
+   manifest keyed by the source SHA.
+3. The release manager creates a protected SemVer tag in GitHub at that exact
+   candidate SHA. The mirror receives it. Its tag pipeline does not build.
+4. Approved `release:publish` binds that version to the candidate, publishing a
+   release manifest in the deployment project's generic package registry.
+5. Production receives `RELEASE_VERSION`, downloads from the configured trusted
+   project using its job token, validates the complete image allowlist and
+   provenance, and preflights all source/destination images.
+6. Skopeo copies registry-to-registry using `--all --preserve-digests` and verifies
+   the destination digest for each image. There is no Dockerfile/command execution
+   and no container daemon requirement. Cross-account ECR pull/push is required.
+7. Only a complete verified bundle emits Terraform digest inputs and deployment
+   metadata. Existing manual English/Spanish apply gates remain. Drush checks
+   the expected digest against the service-selected task revision before migrations.
+   Updates and applies share a per-language lock, and RunTask pins the verified ARN.
+
+## Manifest protocol (schema 1)
+
+Both projects maintain independently owned implementations of this small JSON
+contract. Keep producer/consumer tests synchronized when changing the schema.
+
+- `schema_version`: integer 1.
+- `source_project_id`: numeric staging GitLab project ID represented as a string.
+- `source_sha`: full 40-character application commit SHA from GitHub.
+- `staging_pipeline_id`: pipeline that built and approved the candidate.
+- `images`: exactly `drupal`, `nginx`, `drush`, each with repository and SHA256 digest.
+- `version`: stable `vMAJOR.MINOR.PATCH`, added by release publication.
+
+Dockerfile GIT_COMMIT/GIT_TAG values are baked at staging build time. Promotion
+does not rewrite image metadata, so a release's SemVer is recorded in the manifest
+and deployment evidence rather than assumed to appear in a baked GIT_TAG value.
+
+Candidate package: `webcms-candidate/<source_sha>/manifest.json`.
+Release package: `webcms-release/<version>/manifest.json`.
+Production also records `production_config_sha`, destination registry and selected
+version in `promoted-release.json`. It generates the digest map consumed by
+Terraform and metadata consumed by Drush. The update bootstrap reads the artifact
+files directly rather than trusting caller-overridden dotenv values. None of these
+release metadata artifacts contains secrets; Terraform plans may contain secrets
+and must have restricted artifact access/retention.
+
+## Required setup before activation
+
+1. Protect staging and release tags in GitHub, including preventing deletion or
+   retargeting. Restrict release creation to authorized staff. Mirror those refs
+   and protect `staging` and `v*` in GitLab; validate the mirror's actual sync and
+   pipeline behavior. Enable protected runners/variables and protected production
+   environments with authorized approvers. Protect production `master`.
+2. Enable the deployment project's generic package registry. Disable duplicate
+   generic-package versions/files with no matching exceptions; restrict package
+   upload/delete permissions and retention so published release mappings cannot
+   be silently replaced or expired. Publication checks for conflicts and serializes
+   jobs, but these server-side controls are part of the immutability boundary.
+3. If packages use object storage, configure GitLab proxied downloads. HTTP
+   redirects are deliberately rejected to avoid forwarding CI_JOB_TOKEN elsewhere.
+   Configure corporate CA trust if required; do not disable TLS verification.
+4. Allow the production project in the deployment project's CI job-token inbound
+   allowlist, with package read access. The triggering user/job must also have
+   permission to read packages. No broad GitHub PAT or mirrored writeback is needed.
+5. In production configure protected trusted variables `RELEASE_PROJECT_ID`
+   (numeric deployment project ID), `SOURCE_ECR_REGISTRY` (existing source ECR
+   registry) and `WEBCMS_REPO_URL` (production ECR registry). Retain existing
+   AWS_REGION/backend_tf/TERRAFORM_TFVARS and least-privilege AWS runner identity.
+   Restrict who may override pipeline variables; trusted project/registry values
+   must not be supplied by untrusted callers. Do not manually override promotion output variables. The Drush bootstrap
+   derives its expected digest and version from the downloaded artifact files.
+6. Grant source ECR DescribeImages/BatchGetImage/GetDownloadUrlForLayer and
+   destination DescribeRepositories/DescribeImages/BatchCheckLayerAvailability/
+   InitiateLayerUpload/UploadLayerPart/CompleteLayerUpload/PutImage, plus
+   GetAuthorizationToken. Production update identity also needs ECS DescribeServices
+   and DescribeTaskDefinition in addition to existing RunTask/SSM/PassRole access.
+   Configure source cross-account repository access. Use
+   workload/runner identity, not credential literals or debug tracing.
+7. Review/apply the production infrastructure plan setting the three application
+   repositories to IMMUTABLE before promotion. Cache/database tooling repositories
+   remain unchanged. Inventory consumers of the old floating live tag: the new
+   path will not update live/latest aliases. Never revert immutable repositories
+   while publishing releases through this path.
+8. Retain candidate/release packages and required ECR source/destination images.
+   Store long-term release evidence according to retention policy rather than
+   relying only on expiring job artifacts. Runner access to Alpine packages and
+   approved python3/aws-cli/skopeo tooling is required; an internally maintained
+   digest-pinned tool image can replace package installation under platform policy.
+
+## Rollout
+
+Deploy/review the consumer and immutability configuration in the production
+repository first; do not enable it by merely merging the application branch.
+The current production pipeline allows only protected default-branch runs, so
+validate changes with GitLab CI lint and offline tests before merge. Test real
+multi-image copying against non-production ECR repositories with scoped test
+credentials before the first live release. Then enable RELEASES_ENABLED in the
+staging project, build/deploy a new staging commit with digest artifacts, approve
+a candidate, publish a GitHub tag and perform the first approved versioned deploy.
+
+Legacy full-SHA selection requires ALLOW_LEGACY_SHA=true and cannot be combined
+with RELEASE_VERSION. It still copies by digest but lacks candidate approval
+provenance. Disable it after migration. Production infrastructure/database tooling
+jobs remain otherwise unchanged; they are not part of the application release.
+
+## Failure, retries and rollback
+
+Missing inputs, incomplete bundles, untrusted repositories, absent source images,
+mutable destination repositories or conflicting release tags fail closed. Network
+and permission errors are never treated as missing images. TLS is always verified.
+Temporary registry credentials are passed on stdin and removed with their auth file.
+
+Registry writes are not atomic across three images: a failed copy can leave a
+partial release. No deployment artifacts are emitted until all images verify.
+Retrying the same release reuses matching destination tags and completes missing
+copies. Never reuse a version for different artifacts. A digest mismatch blocks
+promotion rather than falling back to a SHA or rebuilding.
+
+For application rollback, select a previous approved release and review its
+Terraform plans and database/config compatibility. Production health verification
+is still required; CDN caching or rolling ECS updates do not guarantee zero
+customer-facing downtime. Release publication is not a deployment record.
+
+## Release-mode execution gates
+
+With RELEASES_ENABLED=true, Semgrep, Gemnasium and the three Prisma jobs must
+complete successfully, as must both language applies and Drush updates, before
+candidate approval can run. This prevents DAG scheduling and optional manual-job
+semantics from bypassing those execution gates. Secret Detection is also included,
+but its exact job rules and outcomes depend on the installed template; review it
+in the merged pipeline and include its findings in sign-off. Scanner success is
+not a claim that a particular vulnerability threshold was enforced.
+
+Publication remains disabled by default. Non-release staging pipelines retain
+optional manual apply behavior and advisory Prisma failures. The preproduction
+infrastructure apply is automatic in the existing application pipeline; do not
+mistake its comments or the separate production manual apply for a preproduction
+infrastructure approval control.
+
+## Deferred automation
+
+Automatic version bump selection, GitHub release-note publication, multi-project
+pipeline triggering, signed attestations/SBOM policy, enforced vulnerability
+thresholds and reconciliation-based GitOps are separate follow-up capabilities.
+Manual candidate approval must still review findings and QA. Automatic scanner
+threshold enforcement beyond exit codes is not claimed. The existing Drush CI
+images are Node 18 (staging) and Node 14 (production), both EOL; runtime upgrades
+and real dependency-install smoke tests remain required platform follow-up work.
+
+See [Versioning](../VERSIONING.md), [Git Workflow](GIT_WORKFLOW.md) and
+[CI/CD Pipeline](cicd-pipeline.md) for operator and contributor guidance.
+
+## Rollback execution caveat
+
+The production pipeline automatically starts its normal Drush deploy sequence
+after each successful language apply. There is no implemented skip-migrations
+switch. If the previous release cannot safely run that sequence against the
+current database/configuration, do not approve its apply as a blind rollback:
+use an explicitly approved restore/maintenance procedure or a forward fix.
+
+## Additional pre-existing controls to verify
+
+The Prisma authentication/download commands in the application pipeline currently
+use curl -k. The new package/promotion clients verify TLS, but that does not make
+all legacy pipeline traffic certificate-verified. Configure trusted internal CAs
+and remediate those scanner commands before claiming end-to-end verified TLS.
+Confirm image OS/architecture compatibility with the target Fargate services;
+copying every manifest does not by itself establish runtime compatibility.
