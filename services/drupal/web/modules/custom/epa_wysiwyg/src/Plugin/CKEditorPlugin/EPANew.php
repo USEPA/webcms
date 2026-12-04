@@ -2,7 +2,7 @@
 
 namespace Drupal\epa_wysiwyg\Plugin\CKEditorPlugin;
 
-use Drupal\ckeditor\CKEditorPluginBase;
+//use Drupal\ckeditor\CKEditorPluginBase;
 use Drupal\editor\Entity\Editor;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 
@@ -18,7 +18,7 @@ use Drupal\Core\StringTranslation\StringTranslationTrait;
  *   label = @Translation("EPA New Icon")
  * )
  */
-class EPANew extends CKEditorPluginBase {
+class EPANew {
 
   use StringTranslationTrait;	
 

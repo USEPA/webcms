@@ -2,7 +2,7 @@
 
 namespace Drupal\epa_wysiwyg\Plugin\CKEditorPlugin;
 
-use Drupal\ckeditor\CKEditorPluginBase;
+//use Drupal\ckeditor\CKEditorPluginBase;
 use Drupal\editor\Entity\Editor;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 
@@ -18,7 +18,7 @@ use Drupal\Core\StringTranslation\StringTranslationTrait;
  *   label = @Translation("Related Info Summary Box")
  * )
  */
-class EPABox extends CKEditorPluginBase {
+class EPABox {
 
   use StringTranslationTrait;
   /**
