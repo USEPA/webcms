@@ -2,8 +2,6 @@
 
 namespace Drupal\epa_wysiwyg\Plugin\CKEditorPlugin;
 
-use Drupal\ckeditor\CKEditorPluginBase;
-use Drupal\ckeditor\CKEditorPluginCssInterface;
 use Drupal\editor\Entity\Editor;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 
@@ -19,7 +17,7 @@ use Drupal\Core\StringTranslation\StringTranslationTrait;
  *   label = @Translation("EPA Add Definitions Icon")
  * )
  */
-class EPAAddDefinitions extends CKEditorPluginBase implements CKEditorPluginCssInterface {
+class EPAAddDefinitions {
 
   use StringTranslationTrait;	
 
