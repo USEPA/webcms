@@ -1,209 +1,61 @@
-# WebCMS Development Deployment Workflow
+# Development Deployment Workflow
 
-This document describes the complete workflow for deploying code changes to the development environment.
+This guide covers the application repository's dev deployment, not production.
+For approved staging candidates and the independent production project, see
+[Versioning](../VERSIONING.md) and [Deployment Architecture](../docs/DEPLOYMENT_ARCHITECTURE.md).
 
-## Architecture Overview
+## Repository and Pipeline Boundaries
 
-```
-GitHub (USEPA/webcms)
-    ↓ (mirror sync every 30 min or manual)
-GitLab (drupalcloud/drupalclouddeployment)
-    ↓ (CI/CD pipeline)
-AWS ECS (dev environment)
-```
+GitHub USEPA/webcms owns source and tags. GitLab drupalcloud/drupalclouddeployment
+mirrors that source and runs the checked-in dev/stage pipeline. Pipeline workflow
+rules permit selected sources; they do not themselves synchronize the mirror or
+prove that server-side automatic triggers are enabled. Confirm actual settings
+with the project administrators, not an assumed interval or UI checkbox.
 
-## Your Workflow: GitHub → GitLab → AWS
+## Reviewed Development Deployment
 
-### Step 1: Push to GitHub (Local → GitHub)
-```bash
-# Make your changes locally
-git add .
-git commit -m "Your change description"
-git push origin development
-```
+1. Merge reviewed work into development according to branch protection policy.
+2. Verify the exact commit is visible in the GitLab mirror. If needed, ask an
+   authorized maintainer to request mirror synchronization through the supported
+   UI/API for the installed server. Do not create mirror-only source commits.
+3. Start a pipeline on development in the deployment project's pipeline UI, or
+   use scripts/trigger-pipeline.sh development with a securely supplied GITLAB_TOKEN.
+   Do not put tokens in command arguments, source files or shared logs.
+4. Monitor image builds, Terraform init/validate/plan/apply, and the manual dev
+   Drush update. Dev apply is automatic in the current YAML; the update is manual.
+5. Verify actual ECS image references and application behavior. A successful
+   mirror sync or pipeline creation is not proof of a successful deployment.
 
-### Step 2: Sync GitLab Mirror (GitHub → GitLab)
+## Helper Behavior
 
-#### Option A: Wait for Auto-Sync (30 minutes)
-- GitLab automatically pulls from GitHub every 30 minutes
-- **No action needed** - just wait
+From the repository root, scripts/push-dev.sh requires the development branch,
+checks pending differences against origin/development before pushing, and invokes
+its sibling trigger-pipeline.sh. All changes under services/drupal/ trigger a
+full build because PHP, Twig, custom modules, config and Drush commands are baked
+into images. Use --force-build when uncertain. Do not manually push first if you
+want the helper's comparison to inspect those pending changes.
 
-#### Option B: Manual Sync (Immediate)
-1. Go to: https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/settings/repository
-2. Scroll to **"Mirroring repositories"** section
-3. Find the GitHub mirror entry
-4. Click **"Update now"** button (🔄)
-5. Wait for sync to complete (~10-30 seconds)
+SKIP_BUILD=true/--skip-build only reuses development-latest image contents. It
+cannot deploy new source edits, and selecting an unchanged tag may produce no
+ECS service change. It is not a way to publish a new release.
 
-### Step 3: Trigger Pipeline (GitLab → AWS)
-
-After the mirror is synced, trigger the deployment pipeline:
-
-```bash
-./trigger-pipeline.sh
-```
-
-**What this does:**
-- Looks up the GitLab project ID
-- Triggers a pipeline on the `development` branch
-- Shows you the pipeline URL to track progress
-
-### Step 4: Monitor Deployment
-
-Click the pipeline URL from the script output, or go to:
-https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/pipelines
-
-**Expected pipeline duration:** ~10-15 minutes
-
-**Pipeline stages:**
-1. ✅ **Build** (5-8 min) - Build Docker images for dev site
-2. ✅ **Deploy:Dev:Init** (30 sec) - Initialize Terraform
-3. ✅ **Deploy:Dev:Validate** (30 sec) - Validate configuration
-4. ✅ **Deploy:Dev:Plan** (1 min) - Plan infrastructure changes
-5. ✅ **Deploy:Dev:Apply** (3-5 min) - Deploy to AWS ECS (automatic)
-
-## One-Time Setup
-
-### Create GitLab Personal Access Token
-
-1. Go to: https://gitlab.epa.gov/-/user_settings/personal_access_tokens
-2. Fill in:
-   - **Token name:** "WebCMS Pipeline Trigger"
-   - **Scopes:** ✅ `api` (full API access)
-3. Click **"Create personal access token"**
-4. **Copy the token** (you won't see it again!)
-
-### Set Environment Variable
-
-Add to your shell profile (`~/.bashrc` or `~/.bash_profile`):
-```bash
-export GITLAB_TOKEN="your-token-here"
-```
-
-Then reload:
-```bash
-source ~/.bashrc
-```
-
-Or for one-time use:
-```bash
-export GITLAB_TOKEN="your-token-here"
-./trigger-pipeline.sh
-```
-
-## Complete Example Workflow
-
-```bash
-# 1. Make changes and push to GitHub
-git add .
-git commit -m "Fix: Update homepage layout"
-git push origin development
-
-# 2. Manually sync GitLab mirror
-# Go to: https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/settings/repository
-# Click "Update now" for the GitHub mirror
-
-# 3. Trigger deployment pipeline
-./trigger-pipeline.sh
-
-# Output:
-# 🚀 Triggering GitLab Pipeline for Development
-# =============================================
-# Project: drupalcloud/drupalclouddeployment
-# Branch: development (development only)
-# ...
-# ✅ Pipeline triggered successfully!
-# Pipeline URL: https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/pipelines/12345
-
-# 4. Monitor pipeline progress
-# Click the URL or check: https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/pipelines
-```
-
-## Why This Process?
-
-### GitHub as Source of Truth
-- GitHub hosts the primary repository
-- All development work happens here
-- Version control and history maintained
-
-### GitLab Mirror for CI/CD
-- GitLab has the infrastructure runners
-- Manages deployments to AWS
-- Syncs from GitHub automatically
-
-### Manual Pipeline Trigger
-- Mirror sync doesn't auto-trigger pipelines (permission restriction)
-- Manual trigger gives you control over deployments
-- Prevents accidental deployments from auto-syncs
+The trigger helper requests mirror synchronization and polls for the local HEAD
+commit before requesting a pipeline. Its existing polling loop can continue past
+its nominal five-minute warning; it does not enforce a hard timeout or verify
+that every possible requested branch/tag ref was updated. Prefer the UI and
+explicit ref verification for SemVer publication. Credential/timeout hardening
+of this legacy helper is separate from the release package protocol.
 
 ## Troubleshooting
 
-### Mirror Not Syncing
-- Check if you have maintainer/owner access to GitLab project
-- Verify GitHub repository is accessible
-- Contact GitLab admin if sync is broken
+- No pipeline after push: confirm the exact mirror ref and installed trigger settings.
+- Invalid CI before any job: inspect server-side merged CI lint, including the
+  installed security templates; valid YAML alone is insufficient.
+- New code missing: confirm new images were built; reusing development-latest
+  cannot inject changed files. Compare ECS digests before investigating caches.
+- Failed deployment/update: inspect Terraform/ECS/Drush logs, backups, IAM and
+  state locking. Maintenance mode may remain enabled after a failed Drush step.
 
-### Pipeline Trigger Fails
-**Error: Invalid token or insufficient permissions**
-- Token may be expired - create a new one
-- Token needs `api` scope
-- Verify you have Developer+ access to GitLab project
-
-**Error: Branch 'development' doesn't exist**
-- Mirror sync may not have completed
-- Verify branch exists in GitLab
-- Wait a few minutes and try again
-
-**Error: Pipeline is already running**
-- Check existing pipelines: https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/pipelines
-- Wait for current pipeline to finish
-- Cancel old pipeline if stuck
-
-### Pipeline Fails Before Jobs Start
-
-If GitLab rejects `.gitlab-ci.yml` during validation and no jobs run, the problem may be in the merged CI configuration rather than in raw YAML syntax.
-
-- For GitLab security template override issues, see `.gitlab/SECURITY_SCANNING_TROUBLESHOOTING.md`
-- Common symptoms include:
-  - `job is used for configuration only, and its script should not be executed`
-  - a locally defined job with `rules:` but no `script:`, `trigger:`, or `extends:`
-
-### Deployment Fails
-Check the pipeline logs:
-1. Go to the pipeline URL
-2. Click on the failed job
-3. Review error messages
-4. Common issues:
-   - AWS credentials expired
-   - Terraform state locked
-   - Docker build errors
-   - Resource conflicts
-
-## Alternative: Auto-Trigger on Mirror Update
-
-If you get repository admin access, you can enable automatic pipeline triggers:
-
-1. Go to: https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/settings/repository
-2. Find "Mirroring repositories"
-3. Edit the GitHub mirror
-4. Enable: ✅ **"Trigger pipelines for mirror updates"**
-5. Save
-
-This will automatically trigger pipelines whenever the mirror syncs (every 30 min or on manual sync).
-
-## Questions & Support
-
-- **GitLab Pipeline Issues:** Check CI/CD Analytics in GitLab
-- **Deployment Issues:** Review pipeline logs and Terraform output
-- **Access Issues:** Contact GitLab/AWS administrators
-- **Code Issues:** Review GitHub pull requests and test locally
-
-## Quick Reference
-
-| Action | URL |
-|--------|-----|
-| Push code | `git push origin development` |
-| Sync mirror | https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/settings/repository |
-| View pipelines | https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/pipelines |
-| Create token | https://gitlab.epa.gov/-/user_settings/personal_access_tokens |
-| Trigger script | `./trigger-pipeline.sh` |
+See [Security Troubleshooting](SECURITY_SCANNING_TROUBLESHOOTING.md) and
+[Contributing](../CONTRIBUTING.md) for additional detail. Never post credentials
+or raw Terraform plans containing secrets as troubleshooting evidence.

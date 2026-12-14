@@ -41,7 +41,7 @@ Given how easy it is to hand unreviewed code to a reviewer, please include some 
 1. **Clone the repository:**
 
    ```bash
-   git clone -b main git@github.com:USEPA/webcms.git
+   git clone -b development git@github.com:USEPA/webcms.git
    cd webcms
    ```
 
@@ -84,14 +84,12 @@ Given how easy it is to hand unreviewed code to a reviewer, please include some 
 
    > If you encounter errors, delete `services/drupal/.ddev/vendor` and run: `ddev composer clearcache`
 
-8. **Apply latest configuration:**
+8. **Verify the imported database:**
 
-    **⚠️ Warning:** Skip this if starting from a fresh database import—it will wipe your database!
-
-    ```bash
-    # Only run if you previously ran step 5 (import-db)
-    ddev drush si --existing-config
-    ```
+   Confirm the expected database import and configuration are present. Do not run
+   drush site:install / drush si after importing an existing site: installation is
+   a separate destructive initialization procedure, not a configuration update.
+   Apply normal pending updates with drush deploy in the next step.
 
 9. **Run deployment updates:**
 
@@ -172,7 +170,7 @@ webcms/
 ### Key Technologies
 
 - **Drupal 10** - Content management system
-- **PHP 8.1+** - Backend language
+- **PHP >=8.2** - Composer minimum; current application Dockerfile pins PHP 8.3.37
 - **Docker** - Containerization
 - **DDEV** - Local development environment
 - **Terraform** - Infrastructure provisioning
@@ -256,207 +254,43 @@ Developer → GitHub (development branch) → GitLab Mirror → CI/CD Pipeline �
 |--------|-------------|---------|-------------------|
 | `development` | Dev site | Active development | Automatic via `scripts/push-dev.sh` |
 | `staging` | Stage site | Pre-production testing | Manual trigger |
-| `main` | Production | Live public site | Manual pipeline trigger |
+| Separate production repo master | Production | Approved release bundle | RELEASE_VERSION plus manual applies |
 
 ---
 
 ## Automatic Build Detection & Skip-Build Deployments
 
-### Automatic Build Detection (Default Behavior)
+### Automatic Build Detection
 
-Starting with the enhanced `scripts/push-dev.sh` script, **build detection is now automatic**. The script analyzes your changed files and intelligently determines whether a full Docker rebuild is needed.
+From the repository root, scripts/push-dev.sh compares HEAD to origin/development
+before pushing. It conservatively requires a full build for services/drupal/,
+Docker inputs and CI changes. Use --force-build when unsure. The helper locates
+trigger-pipeline.sh beside itself rather than assuming it is in the current directory.
 
-```bash
-# Simply run scripts/push-dev.sh - it will auto-detect!
-./scripts/push-dev.sh
-```
+### Full Builds Are Required for Application Changes
 
-The script will:
-1. Compare your local `HEAD` with `origin/development`
-2. List all changed files
-3. Determine if any files require a full build
-4. Show you the decision and reasoning
-5. Trigger the appropriate pipeline (full build or deploy-only)
+The Dockerfile COPYs web/, config/, drush/ and other application inputs into the
+images. Changes to custom modules, PHP, Twig, Drupal configuration, Drush commands,
+dependencies and build assets therefore require new images. Promoting a tested
+existing release is different: it copies those existing immutable images, not new
+source edits, and does not rebuild them.
 
-### Files Requiring Full Build (Auto-Detected)
+### Skip-Build Deployments
 
-The script automatically detects these file patterns and triggers a full build:
+SKIP_BUILD=true is a development-only reuse mechanism: it skips the dev image
+build jobs and selects development-latest. It does not synchronize source code
+into existing containers, and it cannot deploy newly edited application files.
+Use it only for deliberate reuse of existing image contents. Staging release
+candidates require full builds and recorded digests; floating dev tags are not
+valid release inputs. Timing depends on runners and ECS; no percentage speedup
+or successful redeployment is guaranteed merely by skipping a build.
 
-**PHP/Composer Dependencies:**
-- `composer.json`, `composer.lock`, `composer.patches.json`
-- `services/drupal/composer.json`, `composer.lock`, `composer.patches.json`
-- Files in `services/drupal/patches/`
+### Commands
 
-**Theme/NPM Dependencies:**
-- `services/drupal/web/themes/epa_theme/package.json`
-- `services/drupal/web/themes/epa_theme/package-lock.json`
-- `*.scss` or `*.js` files in `epa_theme/`
-- Files in `services/drupal/web/themes/epa_theme/source/`
-- Gulp configuration files
-- Files in `services/drupal/web/themes/epa_claro/`
-
-**Docker & CI/CD:**
-- Any `Dockerfile` in `services/`
-- Files in `services/drupal/scripts/`
-- `docker-compose*` files
-- `.gitlab-ci.yml`
-
-### Files NOT Requiring Build (Deploy-Only)
-
-Changes to these files can be deployed quickly without rebuilding Docker images:
-
-✅ **Deploy-only files:**
-- Custom Drupal modules: `services/drupal/web/modules/custom/**`
-- Drupal configuration: `services/drupal/config/**`
-- Drush commands: `services/drupal/drush/**`
-- Custom theme PHP/Twig templates (non-compiled)
-- Documentation: `*.md` files
-- Git/GitHub configs: `.github/**`, `.gitignore`
-
-**Deployment time:**
-- Full build: ~12-17 minutes
-- Deploy-only: ~3-5 minutes (60-70% faster!)
-
-### Manual Override Flags
-
-You can override the automatic detection when needed:
-
-**Force skip build:**
-```bash
-./scripts/push-dev.sh --skip-build
-```
-Use when you know existing Docker images are compatible but the script detects a build is needed.
-
-**Force full build:**
-```bash
-./scripts/push-dev.sh --force-build
-```
-Use when you want to rebuild everything (e.g., to pick up base image updates) even if no build-requiring files changed.
-
-### How It Works
-
-#### Full Build Mode (Default)
-```bash
-./scripts/push-dev.sh
-```
-
-**Pipeline stages:**
-1. ✅ **Build** Docker images (~8-12 minutes)
-   - `webcms-preproduction-dev-drupal:development-abc1234`
-   - `webcms-preproduction-dev-nginx:development-abc1234`
-   - `webcms-preproduction-dev-drush:development-abc1234`
-   - Also tagged as `:development-latest` for reuse
-2. ✅ **Deploy** via Terraform (~2-3 minutes)
-3. ✅ **Update** via Drush (~1-2 minutes)
-
-**Total time: ~12-17 minutes**
-
-#### Skip-Build Mode (Fast)
-```bash
-./scripts/push-dev.sh --skip-build
-```
-
-**Pipeline stages:**
-1. ⏭️ **SKIPPED** - Build Docker images (saves 8-12 minutes!)
-2. ✅ **Deploy** via Terraform (~2-3 minutes) - Reuses `:development-latest` images
-3. ✅ **Update** via Drush (~1-2 minutes)
-
-**Total time: ~3-5 minutes** (60-70% faster!)
-
-### Usage Examples
-
-#### Example 1: Typical Daily Workflow (with Auto-Detection)
-```bash
-# 9:00 AM - First deployment of the day
-git checkout development
-git pull origin development
-git push origin development
-./scripts/push-dev.sh  # Auto-detects: no code changes = full build
-
-# 10:30 AM - Bug fix in custom module
-# (edit services/drupal/web/modules/custom/epa_workflow/src/Plugin/WorkflowType/MyPlugin.php)
-git add .
-git commit -m "fix: Correct workflow validation logic"
-git push origin development
-./scripts/push-dev.sh  # Auto-detects: custom module only = deploy-only! 🚀
-# Output: "✅ Build NOT required - changes are deployment-only"
-
-# 2:00 PM - Another iteration on theme template
-# (edit services/drupal/web/themes/custom/epa_theme/templates/node.html.twig)
-git add .
-git commit -m "style: Update node template layout"
-git push origin development
-./scripts/push-dev.sh  # Auto-detects: template only = deploy-only! 🚀
-
-# 4:00 PM - Added a new Composer dependency
-# (edit composer.json, run ddev composer update)
-git add composer.json composer.lock
-git commit -m "chore: Add new library dependency"
-git push origin development
-./scripts/push-dev.sh  # Auto-detects: composer.json = FULL BUILD required! 🔨
-# Output: "🔨 Build REQUIRED - detected change in: composer.json"
-```
-
-#### Example 2: Hotfix Deployment
-```bash
-# Critical bug found in production, need fast fix
-git checkout development
-# (fix the bug in custom module)
-git add .
-git commit -m "fix: Critical security patch for XSS vulnerability"
-git push origin development
-./scripts/push-dev.sh  # Auto-detects: code-only change = deploy-only! Fast!
-# Deploys in ~3-5 minutes instead of ~15 minutes
-```
-
-#### Example 3: Force Push with Skip-Build
-```bash
-# Need to force push and deploy quickly
-./scripts/push-dev.sh --skip-build -f
-```
-
-### Manual Pipeline Trigger with Skip-Build
-
-You can also trigger skip-build mode directly from GitLab UI:
-
-1. Navigate to: https://gitlab.epa.gov/drupalcloud/drupalclouddeployment/-/pipelines/new
-2. Select branch: `development`
-3. Click "Add variable"
-   - Key: `SKIP_BUILD`
-   - Value: `true`
-4. Click "Run pipeline"
-
-### Technical Implementation
-
-#### Image Tagging Strategy
-
-**Full Build creates two tags:**
-```
-webcms-preproduction-dev-drupal:development-abc1234  # Commit-specific
-webcms-preproduction-dev-drupal:development-latest   # Reusable tag
-```
-
-**Skip-Build reuses existing:**
-```
-webcms-preproduction-dev-drupal:development-latest  # No new build
-```
-
-#### Pipeline Optimizations
-
-1. **Enhanced Kaniko Caching**
-   - `--cache-ttl=168h` - Caches Docker layers for 7 days
-   - `--cache-copy-layers=true` - Aggressive layer reuse
-   - Reduces build time by 30-50% even in full build mode
-
-2. **Conditional Build Stage**
-   - `build:drupal:dev` job skips entirely when `SKIP_BUILD=true`
-   - Saves ~8-12 minutes per deployment
-
-3. **Dynamic Image Tag Override**
-   - Deploy stage automatically uses `:development-latest` when `SKIP_BUILD=true`
-   - Uses commit-specific tag in normal mode
-
----
+Use ./scripts/push-dev.sh --force-build for application edits. Use
+./scripts/push-dev.sh --skip-build only for intentional image reuse. These are
+push/deployment actions, not local tests; follow protected-branch/review policy.
+Alternatively run the pipeline in the GitLab UI after syncing the mirror.
 
 ## Full Build Deployments
 
@@ -466,8 +300,8 @@ webcms-preproduction-dev-drupal:development-latest  # No new build
 # Ensure you're on development branch
 git checkout development
 
-# Merge latest changes from main
-git pull origin main
+# Sync development without assuming main represents production
+git pull origin development
 
 # Push to GitHub and trigger full CI/CD pipeline
 ./scripts/push-dev.sh
@@ -477,11 +311,11 @@ git pull origin main
 
 1. **GitHub Push**
    - Code pushed to `development` branch on GitHub
-   - `scripts/scripts/push-dev.sh` script triggers GitLab pipeline via API
+   - scripts/push-dev.sh invokes its sibling pipeline trigger helper
 
 2. **GitLab Mirror Sync**
    - GitLab pulls latest code from GitHub mirror
-   - Takes ~20 seconds to sync
+   - Confirm the target commit appears in the mirror; timing depends on server settings
 
 3. **Build Stage** (~8-12 minutes)
    - Kaniko builds 3 Docker images in parallel:
@@ -497,7 +331,7 @@ git pull origin main
    - Terraform applies changes:
      - Updates ECS task definitions with new image tags
      - Triggers ECS service update
-     - ECS performs rolling deployment (zero downtime)
+     - ECS performs a rolling deployment; verify health and compatibility
 
 5. **Update Stage** (~1-2 minutes)
    - Drush runs database updates (`drush updb`)
@@ -520,8 +354,8 @@ git pull origin staging
 git merge development
 git push origin staging
 
-# GitLab CI automatically triggers stage deployment
-# (No script needed - push triggers workflow)
+# Sync the GitLab mirror, then start the staging pipeline if needed.
+# Approve stage applies/updates; mirror-trigger settings are installation-specific.
 ```
 
 ### Advanced Pipeline Variables
@@ -569,80 +403,28 @@ See [README.md Advanced Pipeline Variables](README.md#advanced-pipeline-variable
 
 ## Git Workflow
 
-Our process adapts **GitHub Flow** to the EPA WebCMS multi-environment
-deployment model: **feature → development → staging → main**. Code is hosted on
-GitHub and deployed through a GitLab mirror into AWS ECS.
+Application source and release tags live on GitHub; GitLab drupalclouddeployment
+mirrors them for builds and dev/stage deployments. Production configuration lives
+in the independent drupalcloudproduction GitLab repository.
 
-> **The full branching, merging, and release reference lives in
-> [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md).** It is the single source of
-> truth for branch protection, the promotion and hotfix flows, the freeze
-> protocol, release tagging, the automated back-merge, and roles &
-> responsibilities. The summary below is the quick reference for day-to-day work.
+1. Branch from development with the ticket key and open a reviewed PR back there.
+2. Follow the local code/configuration checks in this guide; use Conventional
+   Commits and meaningful PR descriptions.
+3. EPA staff promote development -> staging through a PR. Complete both language
+   deployments/updates, security review and QA before candidate approval.
+4. The release manager tags the exact approved candidate in GitHub using stable
+   SemVer. The mirrored tag pipeline publishes its immutable release manifest.
+5. Production operators run the separate project's protected master pipeline with
+   RELEASE_VERSION, review digest-pinned Terraform plans and approve applies.
 
-### Goals
+Application main is not currently the production trigger. Hotfixes start from the
+actual deployed release SHA and require their own staging-approved candidate.
+No tags are created only in the mirror. This change does not automate version
+selection, GitHub release notes or production approval.
 
-1. Keep `main` always releasable and aligned with production.
-2. Validate every change in the dev environment (`development`) before it moves
-   to stage or production.
-3. Provide a lightweight, repeatable promotion path.
-4. Support urgent hotfixes without blocking regular feature work.
-
-### Branch Roles
-
-| Branch | Purpose | Deployment Target | Notes |
-|--------|---------|-------------------|-------|
-| `main` | Production source of truth | Production (manual pipeline trigger) | Locked; release merges and hotfixes only. |
-| `staging` | Stage/staging code | Stage environment | Mirrors upcoming production; runs full security scans. |
-| `development` | Active integration branch | Dev environment | All feature work branches from here. Triggers the standard dev pipeline (`scripts/push-dev.sh`). |
-| `feature/*`, `bugfix/*` | Short-lived work branches | None directly | Always branch from `development` and open PRs back into `development`. |
-| `hotfix/*` | Urgent fixes for prod | Main & staging | Created from `main`, merged back to all branches after release. |
-
-### Standard Feature Flow
-
-1. **Sync `development`** — `git checkout development && git pull origin development`
-2. **Branch from `development`** — `git checkout -b feature/<short-description>`
-   (include the ticket number if applicable).
-3. **Develop & validate locally** — follow [Conventional Commits](#commit-message-convention),
-   keep commits focused, and periodically `git fetch origin && git rebase origin/development`.
-   Run the local quality gates before opening a PR: `ddev drush updb -y`,
-   `ddev drush cex`, `ddev composer phpcs`, `ddev composer phpstan`.
-4. **Open a PR into `development`** — fill out the
-   [pull request template](.github/pull_request_template.md), then trigger
-   `./scripts/push-dev.sh --skip-build` for fast validation after merge.
-5. **Promote to Stage (`staging`)** — *EPA staff only*; merge `development` →
-   `staging` on the release cadence and let the full stage pipeline run.
-6. **Promote to Production (`main`)** — *EPA staff only*; follow the
-   [Stage-to-Production Promotion Checklist](docs/GIT_WORKFLOW.md#stage-to-production-promotion-checklist).
-   Production promotes the same images tested on stage — no rebuild.
-7. **Back-merge to `development`** — merge `main` → `development` with a merge
-   commit after each release (an automated CI job opens this PR).
-
-For the **hotfix flow**, the **freeze protocol**, **release tagging**, the
-**automated back-merge** job, and **branch protection settings**, see
-[docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md).
-
-### Merge Strategy
-
-- **Feature/bugfix PRs → `development`:** squash or rebase (clean history).
-- **Promotions (`development` → `staging`, `staging` → `main`):** merge commits,
-  so each release is one identifiable merge.
-- **Hotfix → `main`:** merge commit (never squash), so commits can be
-  cherry-picked to `staging`/`development`.
-- **Back-merges (`main` → `development`):** merge commit (not rebase/fast-forward),
-  to preserve commit hashes and provide an audit trail.
-
-### Pull Request Guidelines
-
-- Target branches: feature/bugfix work → `development`; hotfixes → `main`.
-- Keep PRs reviewable (roughly less than a day of work); use draft PRs for early
-  feedback.
-- Require at least one maintainer approval.
-- Do **not** bundle unrelated module updates into one PR, unless they're coupled
-  (like `metatag` and `metatag_schema`).
-- Configuration changes travel with code — never commit config in code and
-  database simultaneously, and follow the
-  [Config Sync Workflow](services/drupal/CONFIG_SYNC_WORKFLOW.md) when adding or
-  removing modules.
+See [Git Workflow](docs/GIT_WORKFLOW.md), [Versioning](VERSIONING.md) and
+[Deployment Architecture](docs/DEPLOYMENT_ARCHITECTURE.md) for authoritative
+branch, release, setup and migration details.
 
 ### Commit Message Convention
 
@@ -735,7 +517,7 @@ After deploying to dev environment:
 ### PHP Standards
 
 - Follow [Drupal Coding Standards](https://www.drupal.org/docs/develop/standards)
-- Use PHP 8.1+ features where appropriate
+- Keep PHP code compatible with the declared Composer requirement (>=8.2)
 - Type hint all parameters and return values
 - Document all public methods with PHPDoc
 

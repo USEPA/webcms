@@ -18,6 +18,12 @@
 
 ## About
 
+The Node scripts run dev/stage Drush tasks. release.py separately publishes
+candidate/SemVer manifests; it does not build images or create GitHub tags.
+See ../VERSIONING.md and ../docs/DEPLOYMENT_ARCHITECTURE.md for release controls.
+Offline release tests use python3 -m unittest discover -s ci -p "test_release*.py" -v
+from the repository root, with PyYAML installed for YAML contract tests.
+
 ## Running
 
 Assuming the required environment variables are present (see below), these steps are sufficient to run the Drush updates:
@@ -38,6 +44,13 @@ $ node drush.js
 
 ## Drush Steps
 
+The default script sets maintenance mode through SQL, runs drush deploy -y, and
+clears maintenance mode through SQL. DRUSH_ORDER=updb-first selects the separate
+updb/cim sequence. On failure, maintenance mode may remain enabled and requires
+operator recovery. The staging tag drift check is advisory and reads a task family,
+not a runtime QA attestation. Candidate approval must verify the actual deployed
+images. These scripts differ from the independent production release consumer.
+
 ## Files
 
 This is a fairly brief overview of the modules in this directory. Each file has more detailed documentation of both their exports and internals. Each top-level item, exported or not, is annotated with [JSDoc](https://jsdoc.app/) comments. We use the `// @ts-check` annotation to perform basic type-checking (see [JS Projects Utilizing TypeScript](https://www.typescriptlang.org/docs/handbook/intro-to-js-ts.html) in the TypeScript documentation).
@@ -46,7 +59,7 @@ This is a fairly brief overview of the modules in this directory. Each file has 
 
 This is the script for the Drush update job. It contains the following (unexported) top-level items:
 
-- `const script: string` is the Drush update shell script.
+- drushScriptDefault and drushScriptUpdbFirst define the supported command sequences.
 - `function main(): Promise<void>` is the main async function. We wrap the asynchronous logic due to the (currently limited) support for top-level await in Node.js
 
 ### `ecs.js`
