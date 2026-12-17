@@ -177,9 +177,6 @@ FROM public.ecr.aws/docker/library/nginx:mainline-alpine AS nginx
 # Bump system packages
 RUN apk upgrade
 
-# CVE-2026-123158: Pin openssh to patched version
-RUN apk add openssh==10.6_p2-r0 --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
-
 # Copy only the web directory from the drupal stage.
 # Nginx serves static assets from web/ and proxies PHP requests to PHP-FPM;
 # vendor/, config/, drush/ etc. are PHP-runtime concerns only the drupal
@@ -216,9 +213,6 @@ FROM php:8.3.38-cli-alpine3.25 AS drush
 
 # Bump system packages
 RUN apk upgrade
-
-# CVE-2026-123158: Pin openssh to patched version
-RUN apk add openssh==10.6_p2-r0 --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
 
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
 
