@@ -3,9 +3,6 @@ FROM php:8.3.38-fpm-alpine3.25 AS base
 # Bump system packages
 RUN apk upgrade
 
-# CVE-2026-123158: Pin openssh to patched version
-RUN apk add openssh==10.6_p2-r0 --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
-
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
 
 # Install base extensions needed for Drupal
