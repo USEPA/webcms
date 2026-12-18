@@ -39,3 +39,11 @@ function epa_core_update_9200() {
   return 'Cleaned up orphaned data to prepare for Group 2.x migration.';*/
   return '';	
 }
+
+/**
+ * Restore the empty image-toolkit repair removed after update 9009.
+ */
+function epa_core_update_9201() {
+  $repair = new \Drupal\epa_core\ImageToolkitRepair(\Drupal::configFactory());
+  return $repair->repair(extension_loaded('gd'));
+}

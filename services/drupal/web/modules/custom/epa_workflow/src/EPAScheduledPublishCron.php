@@ -4,11 +4,14 @@ namespace Drupal\epa_workflow;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\content_moderation\ModerationInformationInterface;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\ContentEntityBase;
 use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\Core\Lock\LockBackendInterface;
+use Drupal\Core\State\StateInterface;
 use Drupal\scheduled_publish\Plugin\Field\FieldType\ScheduledPublish;
 use Drupal\scheduled_publish\Service\ScheduledPublishCron;
 
@@ -18,6 +21,17 @@ use Drupal\scheduled_publish\Service\ScheduledPublishCron;
  * @see Drupal\scheduled_publish\Service\ScheduledPublishCron
  */
 class EPAScheduledPublishCron extends ScheduledPublishCron {
+
+  private const LOCK_NAME = 'epa_workflow.scheduled_transitions';
+  private const CURSOR_KEY = 'epa_workflow.scheduled_transitions.cursor';
+  private const FAILURES_KEY = 'epa_workflow.scheduled_transitions.failures';
+  private const MAX_CANDIDATES = 25;
+  private const MAX_SECONDS = 60;
+  private const LOCK_SECONDS = 3600;
+  private const RETRY_SECONDS = 600;
+  private const MAX_FAILURES = 1000;
+
+  private bool $running = FALSE;
 
   /**
    * Original service object.
@@ -68,7 +82,7 @@ class EPAScheduledPublishCron extends ScheduledPublishCron {
    * @param \Drupal\Component\Datetime\TimeInterface $date_time
    *   The datetime.
    */
-  public function __construct(ScheduledPublishCron $scheduled_publish_cron, EntityTypeBundleInfoInterface $entity_type_bundle_info, EntityFieldManagerInterface $entity_field_manager, EntityTypeManagerInterface $entity_type_manager, TimeInterface $date_time, ModerationInformationInterface $moderation_info, LoggerChannelFactoryInterface $logger) {
+  public function __construct(ScheduledPublishCron $scheduled_publish_cron, EntityTypeBundleInfoInterface $entity_type_bundle_info, EntityFieldManagerInterface $entity_field_manager, EntityTypeManagerInterface $entity_type_manager, TimeInterface $date_time, ModerationInformationInterface $moderation_info, LoggerChannelFactoryInterface $logger, private readonly LockBackendInterface $cronLock, private readonly StateInterface $state, private readonly Connection $database) {
     $this->scheduledPublishCron = $scheduled_publish_cron;
     $this->entityTypeBundleInfo = $entity_type_bundle_info;
     $this->entityFieldManager = $entity_field_manager;
@@ -85,63 +99,152 @@ class EPAScheduledPublishCron extends ScheduledPublishCron {
    * @throws \Drupal\Component\Plugin\Exception\PluginNotFoundException
    */
   public function doUpdate(): void {
-    foreach (self::$supportedTypes as $supportedType) {
-      $this->doUpdateFor($supportedType);
+    // Ultimate Cron has its own job lock; also protect direct service calls and
+    // other cron entry points. Never release a lock owned by another process.
+    if ($this->running || !$this->cronLock->acquire(self::LOCK_NAME, self::LOCK_SECONDS)) {
+      return;
+    }
+    $this->running = TRUE;
+    try {
+      // Long-lived CLI workers must not resume from state cached before another
+      // worker's batch. Read the shared cursor only after acquiring the lock.
+      $this->state->resetCache();
+      $this->processBatch();
+    }
+    finally {
+      $this->running = FALSE;
+      $this->cronLock->release(self::LOCK_NAME);
     }
   }
 
   /**
-   * Run field update for specific entity type.
-   *
-   * @param $entityType
-   *
-   * @throws \Drupal\Component\Plugin\Exception\InvalidPluginDefinitionException
-   * @throws \Drupal\Component\Plugin\Exception\PluginNotFoundException
-   * @throws \Exception
+   * Processes a bounded batch, resuming after the last attempted revision.
    */
-  private function doUpdateFor($entityType) {
-    $bundles = $this->entityTypeBundleInfo->getBundleInfo($entityType);
-
-    $datetime_utc = new \DateTime('now', new \DateTimeZone(ScheduledPublish::STORAGE_TIMEZONE));
-
-    foreach ($bundles as $bundleName => $value) {
-
-      $scheduledFields = $this->getScheduledFields($entityType, $bundleName);
-      if (\count($scheduledFields) > 0) {
-        foreach ($scheduledFields as $scheduledField) {
-          // We need to process both the latest and current revisions since
-          // either one could have relevant transitions scheduled.
-          foreach (['latestRevision', 'currentRevision'] as $revisionLimiter) {
-            $query = $this->entityTypeManager->getStorage($entityType)
-              ->getQuery('AND');
-            $query->condition($entityType === 'media' ? 'bundle' : 'type', $bundleName);
-            $query->condition($scheduledField, $datetime_utc->format('c'), '<=');
-            $query->accessCheck(FALSE);
-            $query->$revisionLimiter();
-            $entities = $query->execute();
-            foreach ($entities as $entityRevision => $entityId) {
-              try {
-		/** @var \Drupal\Core\Entity\RevisionableStorageInterface $storage */
-		$storage = $this->entityTypeManager->getStorage($entityType);
-                $entity = $storage->loadRevision($entityRevision);
-                $this->updateEntityField($entity, $scheduledField);
-              }
-              catch (\Exception $e) {
-                // Log and continue so a single failed save (e.g. a
-                // transient database lock timeout) doesn't prevent other
-                // eligible entities from being processed in this run.
-                $this->logger->get('epa_workflow')->error('Failed to process scheduled transition for @type @id (revision @revision): @message', [
-                  '@type' => $entityType,
-                  '@id' => $entityId,
-                  '@revision' => $entityRevision,
-                  '@message' => $e->getMessage(),
-                ]);
-              }
-            }
+  private function processBatch(): void {
+    $started = $this->dateTime->getCurrentTime();
+    $cutoff = gmdate('c', $started);
+    $selections = [];
+    foreach (self::$supportedTypes as $entityType) {
+      foreach (array_keys($this->entityTypeBundleInfo->getBundleInfo($entityType)) as $bundleName) {
+        foreach ($this->getScheduledFields($entityType, $bundleName) as $scheduledField) {
+          foreach (['latestRevision', 'currentRevision'] as $limiter) {
+            $key = implode(':', [$entityType, $bundleName, $scheduledField, $limiter]);
+            $selections[$key] = [$entityType, $bundleName, $scheduledField, $limiter];
           }
         }
       }
     }
+    if (!$selections) {
+      return;
+    }
+
+    $keys = array_keys($selections);
+    $cursor = $this->state->get(self::CURSOR_KEY, []);
+    $index = array_search($cursor['selection'] ?? '', $keys, TRUE);
+    $index = $index === FALSE ? 0 : $index;
+    $positions = array_intersect_key($cursor['revisions'] ?? [], $selections);
+    $failures = array_filter($this->state->get(self::FAILURES_KEY, []), static fn ($retryAt) => $retryAt > $started);
+    $seen = [];
+    $attempted = 0;
+    $completedSelections = 0;
+
+    try {
+      while ($completedSelections < count($keys) && $attempted < self::MAX_CANDIDATES && $this->dateTime->getCurrentTime() - $started < self::MAX_SECONDS) {
+        $key = $keys[$index];
+        $lastRevision = (int) ($positions[$key] ?? 0);
+        [$entityType, $bundleName, $scheduledField, $limiter] = $selections[$key];
+        /** @var \Drupal\Core\Entity\RevisionableStorageInterface $storage */
+        $storage = $this->entityTypeManager->getStorage($entityType);
+        $revisionKey = $storage->getEntityType()->getKey('revision');
+        $remaining = self::MAX_CANDIDATES - $attempted;
+        $query = $storage->getQuery('AND')
+          ->condition($entityType === 'media' ? 'bundle' : 'type', $bundleName)
+          ->condition($scheduledField, $cutoff, '<=')
+          ->condition($revisionKey, $lastRevision, '>')
+          ->accessCheck(FALSE);
+        $query->$limiter();
+        $query->sort($revisionKey, 'ASC')->range(0, $remaining);
+        $entities = $query->execute();
+
+        foreach ($entities as $entityRevision => $entityId) {
+          if ($this->dateTime->getCurrentTime() - $started >= self::MAX_SECONDS) {
+            return;
+          }
+          // Refresh only our own lease before starting another entity save.
+          if (!$this->cronLock->acquire(self::LOCK_NAME, self::LOCK_SECONDS)) {
+            return;
+          }
+          $attempted++;
+          $failureKey = implode(':', [$entityType, $entityRevision, $scheduledField]);
+          $transaction = NULL;
+          try {
+            if (!isset($seen[$failureKey]) && !isset($failures[$failureKey])) {
+              $seen[$failureKey] = TRUE;
+              $transaction = $this->database->startTransaction();
+              $entity = $storage->loadRevision($entityRevision);
+              if ($entity instanceof ContentEntityBase) {
+                $this->updateEntityField($entity, $scheduledField, $started);
+              }
+              // Drupal commits when the transaction leaves scope.
+              unset($transaction);
+            }
+          }
+          catch (\Throwable $exception) {
+            if (isset($transaction)) {
+              $transaction->rollBack();
+              unset($transaction);
+            }
+            // No immediate retry: repeating a locked or broken entity in this
+            // run amplifies contention and can starve the rest of the backlog.
+            $failures[$failureKey] = $this->dateTime->getCurrentTime() + self::RETRY_SECONDS;
+            $this->logFailure($entityType, $entityId, $entityRevision, $exception);
+          }
+          finally {
+            // Discard mutated objects after both successful and failed saves.
+            $storage->resetCache([$entityId]);
+            $lastRevision = (int) $entityRevision;
+            $positions[$key] = $lastRevision;
+            $this->state->set(self::CURSOR_KEY, ['selection' => $key, 'revisions' => $positions]);
+          }
+        }
+
+        if (count($entities) < $remaining) {
+          $positions[$key] = 0;
+        }
+        // Rotate even when a selection has more work. Continuous arrivals or a
+        // large latest-revision backlog must not starve current revisions.
+        $index = ($index + 1) % count($keys);
+        $completedSelections++;
+        $this->state->set(self::CURSOR_KEY, ['selection' => $keys[$index], 'revisions' => $positions]);
+      }
+    }
+    finally {
+      // Bound diagnostic retry state as well as candidate memory usage.
+      $this->state->set(self::FAILURES_KEY, array_slice($failures, -self::MAX_FAILURES, NULL, TRUE));
+      $this->logger->get('epa_workflow')->info('Scheduled transition batch attempted @count candidates in @seconds seconds. Remaining transitions are retained for subsequent runs.', [
+        '@count' => $attempted,
+        '@seconds' => $this->dateTime->getCurrentTime() - $started,
+      ]);
+    }
+  }
+
+  /**
+   * Records the original cause, not only an EntityStorageException wrapper.
+   */
+  private function logFailure(string $entityType, $entityId, $revision, \Throwable $exception): void {
+    $causes = [];
+    $cause = $exception;
+    do {
+      $causes[] = get_class($cause) . ': ' . substr($cause->getMessage(), 0, 2000);
+      $cause = $cause->getPrevious();
+    } while ($cause && count($causes) < 5);
+    $this->logger->get('epa_workflow')->error('Scheduled transition failed for @type @id (revision @revision); retry deferred. Causes: @causes Trace: @trace', [
+      '@type' => $entityType,
+      '@id' => $entityId,
+      '@revision' => $revision,
+      '@causes' => implode(' <- ', $causes),
+      '@trace' => substr($exception->getTraceAsString(), 0, 16000),
+    ]);
   }
 
   /**
@@ -176,7 +279,7 @@ class EPAScheduledPublishCron extends ScheduledPublishCron {
    *
    * @throws \Exception
    */
-  private function updateEntityField(ContentEntityBase $entity, string $scheduledField): void {
+  private function updateEntityField(ContentEntityBase $entity, string $scheduledField, int $cutoff): void {
     /** @var FieldItemList $scheduledEntity */
     $scheduledEntity = $entity->get($scheduledField);
     $scheduledValue = $scheduledEntity->getValue();
@@ -184,12 +287,23 @@ class EPAScheduledPublishCron extends ScheduledPublishCron {
       return;
     }
 
-    $datetime_utc = new \DateTime('now', new \DateTimeZone(ScheduledPublish::STORAGE_TIMEZONE));
-    foreach ($scheduledValue as $key => $value) {
+    $datetime_utc = (new \DateTimeImmutable('@' . $cutoff))->setTimezone(new \DateTimeZone(ScheduledPublish::STORAGE_TIMEZONE));
+    $processed = 0;
+    foreach ($scheduledValue as $value) {
+      if ($processed >= self::MAX_CANDIDATES || $this->dateTime->getCurrentTime() - $cutoff >= self::MAX_SECONDS) {
+        return;
+      }
       $scheduled_date = new \DateTime($value['value'], new \DateTimeZone(ScheduledPublish::STORAGE_TIMEZONE));
       if ($scheduled_date <= $datetime_utc) {
-        unset($scheduledValue[$key]);
-        $this->updateEntity($entity, $value['moderation_state'], $scheduledField, $scheduledValue);
+        // A successful save can schedule additional transitions in hooks. Read
+        // the current field so the next save cannot overwrite those additions.
+        $remaining = $entity->get($scheduledField)->getValue();
+        $delta = array_search($value, $remaining, TRUE);
+        if ($delta !== FALSE) {
+          unset($remaining[$delta]);
+          $this->updateEntity($entity, $value['moderation_state'], $scheduledField, array_values($remaining));
+          $processed++;
+        }
       }
     }
   }
