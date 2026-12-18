@@ -4,16 +4,20 @@ status: true
 dependencies:
   config:
     - group.type.web_area
+    - user.role.authenticated
 id: web_area-outsider
 label: Outsider
 weight: -101
-internal: true
-audience: outsider
+admin: false
 scope: outsider
 global_role: authenticated
 group_type: web_area
-permissions_ui: true
 permissions:
+  - 'create group_media:audio relationship'
+  - 'create group_node:news_release relationship'
+  - 'create group_node:page relationship'
+  - 'delete own group_media:audio relationship'
+  - 'delete own group_node:page relationship'
   - 'revert group_node:event revision'
   - 'revert group_node:faq revision'
   - 'revert group_node:news_release revision'
@@ -24,6 +28,10 @@ permissions:
   - 'revert group_node:speeches revision'
   - 'revert group_node:web_area revision'
   - 'revert group_node:webform revision'
+  - 'update any group_media:audio relationship'
+  - 'update any group_node:page relationship'
+  - 'update own group_media:audio relationship'
+  - 'update own group_node:page relationship'
   - 'view all group_node:event revisions'
   - 'view all group_node:faq revisions'
   - 'view all group_node:news_release revisions'
@@ -36,6 +44,7 @@ permissions:
   - 'view all group_node:webform revisions'
   - 'view group'
   - 'view group_media:audio entity'
+  - 'view group_media:audio relationship'
   - 'view group_media:banner_image entity'
   - 'view group_media:document entity'
   - 'view group_media:image entity'
@@ -48,6 +57,7 @@ permissions:
   - 'view group_node:news_release entity'
   - 'view group_node:news_release revision'
   - 'view group_node:page entity'
+  - 'view group_node:page relationship'
   - 'view group_node:page revision'
   - 'view group_node:perspective entity'
   - 'view group_node:perspective revision'
