@@ -180,3 +180,45 @@ Jeremy Michael Cerda
 
 - Primary: <jmcerda@wilkesliberty.com>
 - EPA: <cerda.jeremy@epa.gov>
+
+## Acceptance record
+
+I record the revision, environment, date, reviewer, expected and actual
+results and evidence for each check. I leave an item open until verified.
+
+- **Configuration.** I run `drush config:status` and `drush php:script web/modules/custom/epa_visualizations/tests/config.php` after import on an EPA replica.
+  I isolate differences by configuration name. I exclude unrelated drift
+  and review translations separately. For library activation I export
+  scanner dependencies, Page placement and role grants together on a clean
+  replica. I verify scanner readiness separately before accepting uploads.
+- **Live output.** I set `EPA_LIVE_ORIGIN` to the HTTPS DDEV origin and run
+  `tests/live.spec.cjs` with Playwright. I require a successful session-owned
+  download. A completed job with an empty response fails. I need the service
+  owner to confirm a job-specific result endpoint before changing the proxy.
+  I never substitute the shared lower airway for a generated result.
+- **Scientific review.** I ask the model owner for approved reference inputs,
+  units, coordinate system and tolerances. I compare landmark alignment,
+  deformation, junctions, normals, boundary openings and mesh integrity
+  against those references. I record input dimensions, source revisions,
+  triangle counts and output hashes. I require separate CFD approval.
+- **Storage.** I run `tests/library.spec.cjs` with a disposable DDEV site
+  backed by the target private S3 adapter. I verify anonymous denial at the
+  object, CDN and Drupal private paths before, during and after publication.
+  I replace only the disposable object with different bytes and require
+  denial at the model route. I restore the fixture, withdraw it and retest
+  from a fresh browser and a warm cache. A network error proves nothing.
+- **Accessibility and editorial review.** I use keyboard only to place,
+  configure, save, reopen and remove the block. I tab in both directions
+  through controls, operate rotation, zoom, reset and download, and verify
+  visible focus and escape from the viewer. I repeat with NVDA and Firefox
+  and VoiceOver and Safari, including errors and progress announcements.
+  I check forced colors, reduced motion, 200% text and 400% zoom at 1280px.
+  I compare headings, labels, spacing, buttons, alerts and focus against
+  the EPA theme and USWDS examples. I ask an editor to verify the textual
+  alternative conveys the model's purpose without WebGL.
+- **Legacy cleanup.** I keep audit output restricted, compare all revisions
+  with current content and reconcile translations and shared blocks. I
+  obtain records approval for historical retention. I dry-run reviewed
+  mappings on a replica, compare rendered pages and rerun the inventory
+  after application. I record unresolved IDs separately. Preserving old
+  revisions means historical executable text can remain in storage.

@@ -36,14 +36,18 @@ test('submit, review, publish and withdraw a private model', async ({ browser, r
   await expect(row).toContainText('In review');
   await expect(row.getByRole('button')).toHaveCount(0);
   const url = new URL(await row.getByRole('link').getAttribute('href'), origin).href;
-  const denied = async () => expect([403, 404]).toContain((await request.get(url)).status());
+  const denied = async () => expect([403, 404]).toContain((await request.get(url, { maxRedirects: 0 })).status());
   await denied();
   const reviewer = await login(EPA_REVIEWER_LOGIN);
   const action = (verb) => reviewer.getByRole('button', { name: verb + ' ' + title, exact: true });
   await action('Publish').press('Enter');
   await expect(action('Withdraw')).toBeVisible();
   try {
-    expect(await (await request.get(url)).body()).toEqual(triangle);
+    const download = await request.get(url, { maxRedirects: 0 });
+    expect(download.status()).toBe(200);
+    expect(download.headers()['cache-control']).toContain('no-store');
+    expect(download.headers()['content-disposition']).toContain('attachment');
+    expect(await download.body()).toEqual(triangle);
   }
   finally {
     await action('Withdraw').press('Enter');
