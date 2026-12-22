@@ -107,3 +107,19 @@ Jeremy Michael Cerda
 
 - Primary: <jmcerda@wilkesliberty.com>
 - EPA: <cerda.jeremy@epa.gov>
+
+## How I verify coverage
+
+I run `drush epa-upload-scan:audit` on each target and keep its output private.
+I check active Webforms including nested standard file elements and signatures.
+Custom elements and generated signatures need separate inspection. The inventory
+reads definitions only. It never inspects submissions or certifies a scan.
+
+On a disposable replica I send clean and EICAR test files through each enabled
+upload widget, Webform, API and media replacement path. I check that rejected
+replacements leave the previous digest intact and create no public object.
+I repeat with the daemon offline. For imports, thumbnails, generated signatures
+and direct repository writes I trace where bytes first enter storage. I require
+untrusted inputs to pass the policy in local temporary storage before promotion.
+I record the route, owner, verdict and storage result for each path and keep
+unverified paths out of any claim of sitewide coverage.

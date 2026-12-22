@@ -67,6 +67,31 @@ final class UploadScanCommands extends DrushCommands {
         'enabled' => $this->moduleHandler->moduleExists($module),
       ], JSON_THROW_ON_ERROR));
     }
+    // Webform configuration can be excluded from the sync directory.
+    if ($this->moduleHandler->moduleExists('webform')) {
+      $storage = $this->entityTypeManager->getStorage('webform');
+      $types = [
+        'managed_file',
+        'webform_audio_file',
+        'webform_document_file',
+        'webform_image_file',
+        'webform_video_file',
+        'webform_signature',
+      ];
+      foreach ($storage->loadMultiple() as $form) {
+        foreach ($form->getElementsDecodedAndFlattened() ?: [] as $key => $element) {
+          $type = $element['#type'] ?? '';
+          if (in_array($type, $types, TRUE)) {
+            $this->output()->writeln(json_encode([
+              'webform' => $form->id(),
+              'element' => $key,
+              'type' => $type,
+              'review' => $type === 'webform_signature' ? 'generated file' : 'managed upload',
+            ], JSON_THROW_ON_ERROR));
+          }
+        }
+      }
+    }
     $roles = $this->entityTypeManager->getStorage('user_role')->loadMultiple();
     foreach ($roles as $role) {
       if ($role->hasPermission('administer clamav')) {
