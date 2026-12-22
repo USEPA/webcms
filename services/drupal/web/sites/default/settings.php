@@ -879,6 +879,18 @@ if ($origin_whitelist = getenv('WEBCMS_CSRF_ORIGIN_WHITELIST')) {
 $config['elasticsearch_connector.cluster.elasticsearch']['url'] = getenv('WEBCMS_SEARCH_HOST');
 $config['elasticsearch_connector.cluster.elasticsearch']['options']['use_authentication'] = FALSE;
 
+// Apply the same private scanner policy to web requests and Drush.
+if ($scanner_host = getenv('WEBCMS_CLAMD_HOST')) {
+  $config['clamav.settings']['enabled'] = TRUE;
+  $config['clamav.settings']['outage_action'] = 0;
+  $config['clamav.settings']['scan_mode'] = 0;
+  $config['clamav.settings']['mode_daemon_tcpip'] = [
+    'hostname' => $scanner_host,
+    'port' => (int) getenv('WEBCMS_CLAMD_PORT'),
+  ];
+  $settings['epa_upload_scan']['maximum_bytes'] = (int) getenv('WEBCMS_CLAMD_MAX_BYTES');
+}
+
 $config['smtp.settings']['smtp_username'] = getenv('WEBCMS_MAIL_USER');
 $config['smtp.settings']['smtp_password'] = getenv('WEBCMS_MAIL_PASS');
 $config['smtp.settings']['smtp_from'] = getenv('WEBCMS_MAIL_FROM');

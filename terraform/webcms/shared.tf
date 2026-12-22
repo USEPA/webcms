@@ -170,6 +170,11 @@ locals {
   #region Environment variables
 
   drupal_environment = concat(
+    var.upload_scanner == null ? [] : [
+      { name = "WEBCMS_CLAMD_HOST", value = var.upload_scanner.hostname },
+      { name = "WEBCMS_CLAMD_PORT", value = tostring(var.upload_scanner.port) },
+      { name = "WEBCMS_CLAMD_MAX_BYTES", value = tostring(var.upload_scanner.maximum_bytes) },
+    ],
     [
       { name = "WEBCMS_S3_BUCKET", value = data.aws_ssm_parameter.drupal_s3_bucket.value },
       { name = "WEBCMS_S3_REGION", value = var.aws_region },

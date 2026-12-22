@@ -349,3 +349,25 @@ Finally, after the site has been loaded (either by installation or from a backup
 ## Known Issues
 
 - Sometimes, workflow notifications may still be sent to users despite `var.email_enable_workflow_notifications` being set to false. If this occurs, set `var.email_host` to `localhost` (which does not receive SMTP). This will forcibly prevent _all_ messages from being sent, including password resets and other system messages. Ensure you have a way to reset user passwords or do other maintenance tasks that would otherwise be self-service by users.
+
+## Private upload scanning
+
+I leave `upload_scanner` null until the platform team supplies a managed
+clamd endpoint. This input only connects the Drupal and Drush tasks. I keep
+module activation in a separate, reviewed configuration import.
+
+1. I restrict daemon ingress to the approved task security groups on the
+   scanner port. I verify DNS resolves privately and deny public access.
+   I use a protected network or local encrypted tunnel for the unauthenticated
+   clamd protocol. I run clamd in UTC and keep freshclam updates enabled.
+2. I set `upload_scanner` with the private `hostname`, `port` and
+   `maximum_bytes`. For a 90 MiB model I need at least 94371840 bytes.
+   I check StreamMaxLength, MaxFileSize, expanded MaxScanSize, archive
+   depth, timeouts, temporary disk and PHP/request limits. I enable
+   AlertExceedsMax and verify oversized or partially scanned files fail.
+3. I inspect the plan for both tasks and test in isolation before activation.
+   I require clean, EICAR, largest permitted upload and outage checks.
+   I monitor daemon health, queue depth, update failures and signature age.
+   I alert at 24 hours and on any failed scheduled `drush epa-upload-scan:audit`.
+   The default admission cutoff is 48 hours. I keep rejection active during
+   outages and restore the last healthy endpoint before retrying uploads.

@@ -224,3 +224,24 @@ variable "saml_force_saml_login" {
 }
 
 #endregion
+
+variable "upload_scanner" {
+  description = "Private clamd DNS name, TCP port and verified per-file ceiling in bytes. Leave null until provisioned."
+  type = object({
+    hostname      = string
+    port          = number
+    maximum_bytes = number
+  })
+  default = null
+
+  validation {
+    condition = var.upload_scanner == null ? true : try(
+      can(regex("^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$", var.upload_scanner.hostname)) &&
+      var.upload_scanner.port >= 1 && var.upload_scanner.port <= 65535 &&
+      floor(var.upload_scanner.port) == var.upload_scanner.port &&
+      var.upload_scanner.maximum_bytes >= 1 && var.upload_scanner.maximum_bytes <= 1073741824 &&
+      floor(var.upload_scanner.maximum_bytes) == var.upload_scanner.maximum_bytes, false
+    )
+    error_message = "Supply a scanner hostname, integer TCP port and positive integer byte limit up to 1 GiB."
+  }
+}
