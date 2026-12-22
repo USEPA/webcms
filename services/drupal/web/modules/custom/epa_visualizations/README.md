@@ -44,9 +44,9 @@ owner acceptance for research use.
 
 ## Generation service
 
-The browser calls a same-origin Drupal endpoint. Drupal uses the fixed public
+The browser calls a same-origin Drupal endpoint. By default Drupal uses the fixed public
 EPA proxy at `https://3dhrs.epa.gov/proxy/`: `create`, `status?session=…`, and
-`fetch?id=…`. The older application's `iris5.hesc.epa.gov` hostname is not used.
+`fetch?id=…`.
 Creation requires POST, valid metric dimensions, and a CSRF token for authenticated
 users. Drupal limits requests and associates up to four recent jobs with the
 browser session. Redirects, arbitrary destinations, and cross-session job access
@@ -59,6 +59,40 @@ rejects that response. It never downloads a shared output file as though it
 belonged to the current job. Full live export requires a qualified endpoint that
 returns the requested session's STL bytes. A successful create/status exchange
 alone is insufficient qualification.
+
+### Direct service qualification
+
+On an EPA test network I first confirm that the Drupal runtime resolves
+iris5.hesc.epa.gov and trusts its HTTPS certificate. I enable the original
+application's fixed service in server settings only for qualification.
+
+~~~php
+$settings['epa_visualizations_direct'] = TRUE;
+~~~
+
+I can check both service contracts offline with
+`ddev drush php:script web/modules/custom/epa_visualizations/tests/generation.php`.
+For live verification I start a fresh job. Drupal calls the original /lung/3DMorpher/gen/ endpoints
+create_airways?h=…&w=…, status?id=… and send_obj?id=… on that host. A browser
+cannot select the host. Jobs stay scoped to the service that created them.
+I run the live test below and require owner verification of the returned
+geometry before rollout. I remove the setting to restore the public proxy.
+A client VPN alone cannot establish connectivity for a deployed Drupal server.
+
+### Retiring the standalone viewer
+
+I serve the viewer from the module. I verified that the six JavaScript
+libraries, six upper-airway meshes and 24 face meshes match the supplied
+files byte for byte. The original script references the default age-70
+targets only. I excluded the 16 other age-70 meshes, 40 unused material
+files and the empty STL. Twig and Drupal behaviors replace the HTML and
+application script. The generation backend remains a separate service.
+
+I archive the full original source before retirement. I inventory legacy
+pages, file links and integrations, migrate and verify each consumer, then
+check access logs for remaining requests. I retain the archive under the
+applicable records policy. Removing the viewer must preserve the generation
+service and any proxy routes still in use.
 
 ## Optional model library
 

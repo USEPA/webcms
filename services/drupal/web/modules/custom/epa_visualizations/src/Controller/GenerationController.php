@@ -4,6 +4,7 @@ namespace Drupal\epa_visualizations\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Flood\FloodInterface;
+use Drupal\Core\Site\Settings;
 use Drupal\epa_visualizations\Mesh;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Psr7\Utils;
@@ -30,13 +31,19 @@ final class GenerationController extends ControllerBase {
     private readonly ClientInterface $httpClient,
     private readonly FloodInterface $flood,
     private readonly LoggerInterface $logger,
+    private readonly bool $direct = FALSE,
   ) {}
 
   /**
    * {@inheritdoc}
    */
   public static function create(ContainerInterface $container): static {
-    return new static($container->get('http_client'), $container->get('flood'), $container->get('logger.factory')->get('epa_visualizations'));
+    return new static(
+      $container->get('http_client'),
+      $container->get('flood'),
+      $container->get('logger.factory')->get('epa_visualizations'),
+      Settings::get('epa_visualizations_direct', FALSE) === TRUE,
+    );
   }
 
   /**
@@ -48,7 +55,9 @@ final class GenerationController extends ControllerBase {
       throw new MethodNotAllowedHttpException([$method]);
     }
     $session = $request->getSession();
-    $jobs = $session->get('epa_visualizations_jobs', []);
+    // A change of service must never forward an existing job to another host.
+    $jobKey = $this->direct ? 'epa_visualizations_direct_jobs' : 'epa_visualizations_jobs';
+    $jobs = $session->get($jobKey, []);
     $query = [];
     if ($action === 'create') {
       $height = filter_var($request->request->get('h'), FILTER_VALIDATE_FLOAT);
@@ -64,7 +73,7 @@ final class GenerationController extends ControllerBase {
       if (!is_string($id) || !preg_match('/^[a-f0-9]{64}$/D', $id) || !isset($jobs[$id]) || $jobs[$id] < time() - 3600) {
         throw new AccessDeniedHttpException();
       }
-      $query = [$action === 'model' ? 'id' : 'session' => $id];
+      $query = [$this->direct || $action === 'model' ? 'id' : 'session' => $id];
     }
     $event = 'epa_visualizations.' . $action;
     $limit = $action === 'create' ? 12 : 300;
@@ -74,9 +83,12 @@ final class GenerationController extends ControllerBase {
       throw new TooManyRequestsHttpException($window);
     }
     $this->flood->register($event, $window, $identifier);
-    $paths = ['create' => 'create', 'status' => 'status', 'model' => 'fetch'];
+    $base = $this->direct ? 'https://iris5.hesc.epa.gov/lung/3DMorpher/gen/' : 'https://3dhrs.epa.gov/proxy/';
+    $paths = $this->direct
+      ? ['create' => 'create_airways', 'status' => 'status', 'model' => 'send_obj']
+      : ['create' => 'create', 'status' => 'status', 'model' => 'fetch'];
     try {
-      $upstream = $this->httpClient->request('GET', 'https://3dhrs.epa.gov/proxy/' . $paths[$action], [
+      $upstream = $this->httpClient->request('GET', $base . $paths[$action], [
         'query' => $query,
         'connect_timeout' => 10,
         'timeout' => $action === 'model' ? 120 : 30,
@@ -129,7 +141,7 @@ final class GenerationController extends ControllerBase {
             throw new \UnexpectedValueException();
           }
           $jobs[$id] = time();
-          $session->set('epa_visualizations_jobs', array_slice($jobs, -4, NULL, TRUE));
+          $session->set($jobKey, array_slice($jobs, -4, NULL, TRUE));
           $data = ['sessionID' => $id];
         }
         else {
