@@ -93,6 +93,11 @@ const exerciseModel = async (page) => {
     });
   }
   await part('status').filter({ hasText: 'ready' }).waitFor({ timeout: 15000 });
+  const age = model.getByLabel('Age numeric value');
+  await age.fill('');
+  await age.pressSequentially('35');
+  await age.press('Tab');
+  await expect(part('age')).toHaveValue('35');
   await part('tab-model').press('ArrowRight');
   await page.keyboard.press('Tab');
   if (

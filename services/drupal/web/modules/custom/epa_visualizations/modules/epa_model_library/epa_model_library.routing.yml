@@ -1,0 +1,18 @@
+epa_model_library.list:
+  path: '/admin/content/3d-models'
+  defaults:
+    _title: '3D models'
+    _form: '\Drupal\epa_model_library\Form\LibraryForm'
+  requirements:
+    _permission: 'submit epa models+publish epa models'
+  options:
+    no_cache: true
+epa_model_library.file:
+  path: '/epa-visualizations/models/{id}/download'
+  defaults:
+    _controller: '\Drupal\epa_model_library\Controller\ModelController::download'
+  requirements:
+    id: '\d+'
+    _permission: 'access content'
+  options:
+    no_cache: true

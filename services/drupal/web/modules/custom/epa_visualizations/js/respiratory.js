@@ -628,6 +628,16 @@
           return;
         }
       }
+      const { height, weight } = getGenerationDimensions();
+      if (height < 0.5 || height > 3 || weight < 5 || weight > 500) {
+        showLowerAirwayResults(false);
+        const badHeight = height < 0.5 || height > 3;
+        setStatus(badHeight
+          ? 'Enter a height between 0.5 and 3 meters (about 1.65 to 9.84 feet).'
+          : 'Enter a weight between 5 and 500 kilograms (about 11.03 to 1,102 pounds).', 'error');
+        part(badHeight ? 'lung-height' : 'lung-weight').focus();
+        return;
+      }
       running = true;
       const app = part('lung-model-app');
       app.inert = true;
@@ -675,7 +685,7 @@
         }
       } catch (error) {
         setStatus(
-          'Unable to generate the surface. Check your connection and try again.',
+          'The EPA service did not return a usable surface. Try again later.',
           'error',
         );
       } finally {
@@ -1505,7 +1515,7 @@
         ageSlider.addEventListener('input', () => {
           updateAgeValue(ageSlider.value);
         });
-        ageNumberInput.addEventListener('input', () => {
+        ageNumberInput.addEventListener('change', () => {
           updateAgeValue(ageNumberInput.value);
         });
       }

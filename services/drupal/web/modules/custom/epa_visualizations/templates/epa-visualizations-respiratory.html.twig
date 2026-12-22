@@ -17,22 +17,18 @@
     <div data-part="lung-progress-text" role="status" class="usa-hint">Not started</div>
   </div>
 
-  <div data-part="lung-model-app" class="grid-container padding-y-4">
+  <div data-part="lung-model-app" class="padding-y-2 padding-x-2">
+    <h2 class="font-heading-xl margin-top-0">Human Respiratory System Model</h2>
+    <p>Explore the airway from the nose to the lungs. Adjust the face, edit the upper airway, then generate a surface for download.</p>
     <div class="grid-row grid-gap-3">
       <div class="desktop:grid-col-8">
-        <h2 class="font-heading-xl margin-top-0">Human Respiratory System Model</h2>
-        <p class="usa-intro">
-          The Human Respiratory System Model generates a 3-D surface mesh of the human respiratory system from
-          the tip of the nose to the lower lung regions.
-        </p>
-
         <div
           data-part="lung-viewer"
           class="border-1px border-base-lighter"
           role="img"
           aria-label="3D head and respiratory tract. Adjust the model using the following controls."
         ></div>
-        <div role="group" aria-label="Camera controls">
+        <div class="lung-camera" role="group" aria-label="Camera controls">
           <button class="usa-button usa-button--outline" type="button" data-camera="left">Rotate left</button
           ><button class="usa-button usa-button--outline" type="button" data-camera="right">
             Rotate right</button
@@ -305,7 +301,7 @@
                       data-part="lung-height"
                       name="height"
                       type="number"
-                      min="1"
+                      min="0.5"
                       step="any"
                       required
                     />
@@ -433,7 +429,7 @@
     </div>
   </div>
 
-  <div data-part="lung-ffd-page" class="grid-container padding-y-4" hidden>
+  <div data-part="lung-ffd-page" class="padding-y-2 padding-x-2" hidden>
     <div class="border-1px border-base-lighter padding-2 lung-ffd-header">
       <h2 class="margin-top-0">Internal upper airway</h2>
       <p>
@@ -448,7 +444,7 @@
             aria-label="Upper airway deformation viewer"
             class="lung-ffd-viewer"
           ></div>
-          <div role="group" aria-label="Camera controls">
+          <div class="lung-camera" role="group" aria-label="Camera controls">
             <button class="usa-button usa-button--outline" type="button" data-camera="left">
               Rotate left</button
             ><button class="usa-button usa-button--outline" type="button" data-camera="right">

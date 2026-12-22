@@ -4,6 +4,7 @@ namespace Drupal\epa_visualizations\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Flood\FloodInterface;
+use Drupal\epa_visualizations\Mesh;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Psr7\Utils;
 use Psr\Log\LoggerInterface;
@@ -92,7 +93,8 @@ final class GenerationController extends ControllerBase {
         $stream = $upstream->getBody();
         // Spool to temporary storage before responding, so a size limit cannot
         // turn a larger scientific dataset into an apparently valid prefix.
-        $temporary = Utils::streamFor(fopen('php://temp/maxmemory:5242880', 'w+b'));
+        $file = fopen('php://temp/maxmemory:5242880', 'w+b');
+        $temporary = Utils::streamFor($file);
         try {
           Utils::copyToStream($stream, $temporary, 128 * 1024 * 1024 + 1);
         }
@@ -104,6 +106,7 @@ final class GenerationController extends ControllerBase {
           $temporary->close();
           throw new \UnexpectedValueException('The EPA proxy did not return a session-specific model.');
         }
+        Mesh::inspect($file, 'stl');
         $temporary->rewind();
         $response = new StreamedResponse(static function () use ($temporary): void {
           try {

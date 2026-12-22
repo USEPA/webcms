@@ -1,0 +1,83 @@
+<?php
+
+/**
+ * @file
+ * Installs the optional EPA model review library.
+ */
+
+use Drupal\user\Entity\Role;
+
+/**
+ * Implements hook_install().
+ */
+function epa_model_library_install($is_syncing): void {
+  if (!$is_syncing) {
+    _epa_model_library_placement(TRUE);
+    foreach (['layout_editor', 'system_editor', 'system_webmaster'] as $id) {
+      if ($role = Role::load($id)) {
+        $role->grantPermission('submit epa models');
+        if ($id !== 'layout_editor') {
+          $role->grantPermission('publish epa models');
+        }
+        $role->save();
+      }
+    }
+  }
+}
+
+/**
+ * Implements hook_schema().
+ */
+function epa_model_library_schema(): array {
+  $number = ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE];
+  $text = ['type' => 'varchar', 'length' => 255, 'not null' => TRUE];
+  return [
+    'epa_model_library' => [
+      'fields' => [
+        'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'fid' => $number,
+        'uid' => $number,
+        'title' => $text,
+        'description' => ['type' => 'text', 'not null' => TRUE],
+        'source' => $text,
+        'units' => $text,
+        'format' => $text,
+        'triangles' => $number,
+        'digest' => $text,
+        'status' => $number + ['default' => 0],
+      ],
+      'primary key' => ['id'],
+      'unique keys' => ['file' => ['fid']],
+      'indexes' => ['status' => ['status']],
+    ],
+  ];
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function epa_model_library_uninstall(): void {
+  _epa_model_library_placement(FALSE);
+  $usage = \Drupal::service('file.usage');
+  foreach (\Drupal::database()->select('epa_model_library', 'm')->fields('m', ['id', 'fid'])->execute() as $row) {
+    if ($file = \Drupal::entityTypeManager()->getStorage('file')->load($row->fid)) {
+      $usage->delete($file, 'epa_model_library', 'model', $row->id);
+    }
+  }
+}
+
+/**
+ * Reuses the Page display's existing Layout Builder placement permissions.
+ */
+function _epa_model_library_placement(bool $enable): void {
+  $display = \Drupal::entityTypeManager()->getStorage('entity_view_display')->load('node.page.default');
+  $rules = $display?->getThirdPartySetting('layout_builder_restrictions', 'entity_view_mode_restriction');
+  if (isset($rules['allowlisted_blocks']['EPA Visualizations'])) {
+    $blocks = &$rules['allowlisted_blocks']['EPA Visualizations'];
+    $blocks = array_values(array_diff($blocks, ['epa_model_library_viewer']));
+    if ($enable) {
+      $blocks[] = 'epa_model_library_viewer';
+    }
+    $display->setThirdPartySetting('layout_builder_restrictions', 'entity_view_mode_restriction', $rules)->save();
+  }
+}

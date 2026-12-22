@@ -35,10 +35,11 @@ It is deliberately not included as an anatomical replacement.
 
 Generation accepts height in meters and weight in kilograms. Face morphing and
 upper-airway deformation happen in the browser. The downloaded surface includes
-the selected upper airway and the generated lower airway. I check the response size in Drupal and check decoded triangles for nonfinite
-coordinates and zero area in the browser. The loader can ignore an incomplete
-trailing ASCII facet. These checks do not establish clinical validity, watertightness, or a fused
-CFD-ready volume. The anatomical data and combined alignment require scientific
+the selected upper airway and the generated lower airway. I validate the STL before Drupal streams it. I check the complete ASCII
+facet sequence or exact binary record count and reject nonfinite or collapsed
+triangles. I also check decoded triangles in the browser. These checks cannot
+establish clinical validity, watertightness or a fused CFD-ready volume.
+The anatomical data and combined alignment require scientific
 owner acceptance for research use.
 
 ## Generation service
@@ -58,6 +59,41 @@ rejects that response. It never downloads a shared output file as though it
 belonged to the current job. Full live export requires a qualified endpoint that
 returns the requested session's STL bytes. A successful create/status exchange
 alone is insufficient qualification.
+
+## Optional model library
+
+I keep the library separate so sites can use the respiratory viewer without
+changing upload policy. The library requires EPA Upload Scan and its configured
+ClamAV daemon. I verify that scanner before enabling `epa_model_library`.
+Enabling the dependency changes validation for all managed uploads.
+
+1. Open **Content → 3D models** at `/admin/content/3d-models`.
+2. Enter a name, a description of what the model shows, its source and version,
+   and the units. Submit an STL or triangular OBJ up to 90 MiB. OBJ accepts
+   comments, three-coordinate vertices and positive numbered triangular faces.
+   Export without material references, normals or texture coordinates.
+3. Review the source and download the pending mesh to verify the data. Select
+   **Publish** to make the file publicly downloadable, even before placement.
+4. On a Basic page, add **EPA Visualizations → 3D model** and select the
+   published model. Save the layout. The description and download work
+   without WebGL. **View in 3D** loads the interactive preview on demand.
+5. To replace a model, submit the new file, publish it after review, change
+   the selection on each page, then withdraw the earlier file. Withdrawal
+   removes its viewer and download. It retains the stored file.
+
+I grant submission to Layout Editors, System Editors and System Webmasters
+on normal installation. System Editors and System Webmasters also receive
+publication and withdrawal permissions. Administrators inherit both.
+Reviewers can publish their own submissions. Page editing still requires
+existing Layout Builder and Web Area access. I grant no scanner permissions.
+
+For configuration-managed installation, export these role grants and the
+Page display allowlist along with module enablement from a provisioned site.
+The default sync enables only the respiratory viewer. The library depends
+on private storage. I require direct web access to private objects to be
+blocked at the storage layer. I use a new private path for each upload
+and verify its digest on save and download. Model IDs are local content
+references. I do not export them as shared site defaults.
 
 ## Optional legacy-content migration
 

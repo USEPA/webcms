@@ -99,10 +99,14 @@ finally {
 
 $session = new Session(new MockArraySessionStorage());
 $id = str_repeat('a', 64);
+$facet = "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n";
+$solid = "solid test\n" . $facet . "endsolid test\n";
 $mock = new MockHandler([
   new Response(200, [], json_encode(['sessionID' => $id])),
   new Response(200, [], '{"status":"Done"}'),
   new Response(200, [], ''),
+  new Response(200, [], "solid test\n" . $facet . "facet normal 0 0 1\nendsolid test\n"),
+  new Response(200, [], $solid . $solid),
 ]);
 $controller = new GenerationController(new Client(['handler' => HandlerStack::create($mock)]), \Drupal::service('flood'), new NullLogger());
 $request = Request::create('/epa-visualizations/generate/create', 'POST', ['h' => '1.8', 'w' => '70']);
@@ -115,6 +119,11 @@ $response = $controller->request('status', $request);
 $check($response->getContent() === '{"status":"Done"}', 'EPA status response passes through the fixed proxy.');
 $response = $controller->request('model', $request);
 $check($response->getStatusCode() === 502, 'Empty EPA download fails closed.');
+$check($controller->request('model', $request)->getStatusCode() === 502, 'Incomplete trailing facets fail closed.');
+$response = $controller->request('model', $request);
+ob_start();
+$response->sendContent();
+$check(ob_get_clean() === $solid . $solid, 'Multiple complete solids stream unchanged.');
 $request->setSession(new Session(new MockArraySessionStorage()));
 try {
   $controller->request('status', $request);

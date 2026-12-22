@@ -1,0 +1,15 @@
+<?php
+
+/**
+ * @file
+ * Keeps uploaded meshes behind the model download controller.
+ */
+
+/**
+ * Implements hook_file_download().
+ */
+function epa_model_library_file_download($uri) {
+  if (str_starts_with($uri, 'private://epa-models/')) {
+    return -1;
+  }
+}
