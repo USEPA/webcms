@@ -114,6 +114,7 @@ Enabling the dependency changes validation for all managed uploads.
 5. To replace a model, submit the new file, publish it after review, change
    the selection on each page, then withdraw the earlier file. Withdrawal
    removes its viewer and download. It retains the stored file.
+   Drupal blocks library removal while any records remain, including withdrawn models.
 
 I grant submission to Layout Editors, System Editors and System Webmasters
 on normal installation. System Editors and System Webmasters also receive
