@@ -237,3 +237,38 @@ The safe sequence is:
 5. commit and push the full change together
 
 That is the workflow I want us to follow so we do not break deployments by shipping code that no longer matches Drupal's exported configuration.
+
+## EPA model library and upload scanning
+
+I deploy the viewer, the ClamAV Composer dependency, EPA Upload Scan and
+the scanner settings before enabling the optional model library. I leave
+`enable_model_library` false for the first full build and configuration
+import. The shared Page display allows the respiratory block. The optional
+migration commands stay separate and no content changes during activation.
+
+1. I confirm that private objects cannot be read directly through S3, the
+   CDN or Drupal's private file route. On a replica I check the managed
+   upload paths and confirm the server limits accommodate the allowed files.
+2. I configure the private `upload_scanner` endpoint and byte limit for both
+   Drupal and Drush. I verify signatures, limits, clean uploads, EICAR
+   rejection and outage behavior on a disposable copy before rollout.
+3. I set the Terraform input `enable_model_library = true` for the target.
+   This supplies `WEBCMS_ENABLE_MODEL_LIBRARY=1` to both tasks. I keep it
+   set across deployments. The split does not depend on daemon uptime.
+   On DDEV I use the same flag with local scanner settings. I never export
+   a local scanner hostname or a local settings override.
+4. I review `drush config:status` and import through the usual deployment.
+   The model_library split installs ClamAV, EPA Upload Scan and EPA Model
+   Library. Managed upload checks apply sitewide. I verify the Page block
+   picker, submission for Layout Editors and submission, publication and
+   withdrawal for System Editors and System Webmasters.
+5. I run `drush epa-upload-scan:audit` and
+   `drush php:script web/modules/custom/epa_visualizations/tests/config.php`.
+   I test the review workflow and verify anonymous access before publication,
+   after publication and after withdrawal. I repeat the import check.
+
+For a scanner outage I keep the split active and restore the scanner.
+Removing the flag on a later import requests module uninstallation and
+removes the upload policy. I back up configuration, database and private
+files and plan a reviewed migration of model records and placed blocks
+before attempting removal. Withdrawn records still block uninstallation.

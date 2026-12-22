@@ -834,6 +834,11 @@ if (in_array($env_name, ['local'])) {
   $config['config_split.config_split.development']['status'] = TRUE;
 }
 
+// Keep this choice independent of transient scanner or network failures.
+if (getenv('WEBCMS_ENABLE_MODEL_LIBRARY') === '1') {
+  $config['config_split.config_split.model_library']['status'] = TRUE;
+}
+
 // Only activate Memcache if we're in the 'run' or 'migration' ENV_STATE. We need to do this because
 // setting the cache backend before the Memcache module is installed, Drupal will throw an
 // exception.

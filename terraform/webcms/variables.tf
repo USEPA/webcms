@@ -19,6 +19,12 @@ variable "cloudfront_distributionid" {
 
 #region Deployment variables
 
+variable "enable_model_library" {
+  description = "Import model library and managed upload scanning after private storage and scanner qualification."
+  type        = bool
+  default     = false
+}
+
 variable "environment" {
   description = "Name of the environment corresponding to this VPC (e.g., preproduction, production)"
   type        = string

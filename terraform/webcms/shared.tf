@@ -210,6 +210,7 @@ locals {
       { name = "WEBCMS_SAML_IDP_CERT", value = var.saml_idp_cert },
       { name = "WEBCMS_SAML_FORCE_SAML_LOGIN", value = var.saml_force_saml_login ? "1" : "0" },
     ],
+    var.enable_model_library ? [{ name = "WEBCMS_ENABLE_MODEL_LIBRARY", value = "1" }] : [],
     # Concatenate optional values
     local.snapshot_bucket
   )
