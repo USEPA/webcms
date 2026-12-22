@@ -9,6 +9,7 @@
 #   ./push-dev.sh --skip-build -f    # Deploy only with force push
 
 # Parse flags
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SKIP_BUILD_FLAG="auto"
 FORCE_BUILD_FLAG="false"
 
@@ -69,6 +70,10 @@ check_build_required() {
   # Define patterns that require a full build
   # These are files that affect Composer dependencies, npm builds, or Docker images
   local build_patterns=(
+    # The Dockerfile COPYs web/, config/, drush/ and other context files into images.
+    # Reusing development-latest cannot deploy edits to any of those files.
+    "^services/drupal/"
+    "^\\.gitlab/"
     "^composer\.json$"
     "^composer\.lock$"
     "^composer\.patches\.json$"
@@ -102,7 +107,7 @@ check_build_required() {
   
   # If we get here, no build-requiring files were changed
   echo "✅ Build NOT required - changes are deployment-only"
-  echo "   (custom modules, config, templates, etc.)"
+  echo "   (no application build-context changes detected)"
   return 1
 }
 
@@ -138,16 +143,16 @@ if git push "$@"; then
   echo ""
   
   # Trigger the GitLab pipeline with SKIP_BUILD variable if needed
-  if [ -f "./trigger-pipeline.sh" ]; then
+  if [ -f "$SCRIPT_DIR/trigger-pipeline.sh" ]; then
     if [ "$BUILD_REQUIRED" == "false" ]; then
       echo "🚀 Triggering DEPLOY-ONLY pipeline (skipping Docker builds)..."
-      SKIP_BUILD=true bash ./trigger-pipeline.sh "development"
+      SKIP_BUILD=true bash "$SCRIPT_DIR/trigger-pipeline.sh" "development"
     else
       echo "🚀 Triggering FULL BUILD pipeline..."
-      bash ./trigger-pipeline.sh "development"
+      bash "$SCRIPT_DIR/trigger-pipeline.sh" "development"
     fi
   else
-    echo "⚠️  Warning: trigger-pipeline.sh not found in current directory"
+    echo "⚠️  Warning: trigger-pipeline.sh not found beside push-dev.sh"
   fi
 else
   echo ""

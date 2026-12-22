@@ -6,7 +6,7 @@ The United States Environmental Protection Agency's Web Content Management Syste
 
 ```bash
 # Clone repository
-git clone -b main git@github.com:USEPA/webcms.git
+git clone -b development git@github.com:USEPA/webcms.git
 cd webcms/services/drupal
 
 # Start development environment
@@ -27,6 +27,8 @@ Access the site at: <https://epa.ddev.site>
 
 - **[Contributing Guide](CONTRIBUTING.md)** - Complete setup instructions, development workflows, and deployment guide
 - **[Git Workflow](docs/GIT_WORKFLOW.md)** - Branching, merging, promotion, and release process
+- **[Versioning Guide](VERSIONING.md)** - Approved SemVer release procedure
+- **[Deployment Architecture](docs/DEPLOYMENT_ARCHITECTURE.md)** - Two-project artifact promotion and required setup
 - **[CI/CD Pipeline](docs/cicd-pipeline.md)** - Pipeline architecture, stages, and variables (configuration: [`.gitlab-ci.yml`](.gitlab-ci.yml))
 - **[Deployment Workflow](.gitlab/DEPLOYMENT_WORKFLOW.md)** - Step-by-step deployment process
 - **[Pipeline Optimizations](.gitlab/PIPELINE_OPTIMIZATIONS.md)** - Performance optimization details
@@ -39,8 +41,8 @@ Access the site at: <https://epa.ddev.site>
 
 ## Key Features
 
-- **Smart Deployments** - Automatic build detection analyzes changed files; deploy-only mode reduces time from 15 minutes to 3-5 minutes
-- **Zero-Downtime Deployments** - Rolling ECS deployments with health checks
+- **Deployment Helpers** - Build-context changes require images to be rebuilt; skip-build only reuses existing dev images
+- **Rolling Deployments** - ECS rolling updates; availability still depends on health checks and compatible database/config changes
 - **Infrastructure as Code** - Complete AWS infrastructure managed via Terraform
 - **Automated Testing** - Security scanning with Prisma Cloud and GitLab SAST
 - **Multi-Environment** - Separate dev, stage, and production environments
@@ -53,15 +55,14 @@ Access the site at: <https://epa.ddev.site>
 cd services/drupal
 ddev start
 
-# Make changes, then deploy to dev environment
-git add .
-git commit -m "feat: Your feature description"
-git push origin development
+# Develop on a feature branch and merge through the reviewed PR process.
+# From the repository root, authorized deployment staff can use the helper:
+cd ../..
 
-# Auto-detect if build is needed (recommended)
-./scripts/push-dev.sh
+# After syncing the reviewed development branch, request a full image build
+./scripts/push-dev.sh --force-build
 
-# Or manually override: force skip build for faster deployment
+# Only to reuse existing image contents, not to deploy new PHP/config/template edits
 ./scripts/push-dev.sh --skip-build
 ```
 
@@ -69,9 +70,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for complete development guide.
 
 ## Architecture
 
-- **Platform:** Drupal 10 on PHP 8.2
+- **Application build:** Drupal 10.6.22; Dockerfile PHP-FPM/CLI bases pin 8.3.37 (not a claim about the running production version)
 - **Theme:** Gesso USWDS (Pattern Lab + USWDS 3.9.0)
-- **Infrastructure:** AWS ECS (Fargate), RDS (PostgreSQL), S3, CloudFront
+- **Infrastructure:** AWS ECS (Fargate), MySQL-compatible RDS/Aurora endpoints, S3 and CloudFront; live resource configuration must be verified separately
 - **CI/CD:** GitLab CI/CD with GitHub mirror
 - **Containers:** Multi-stage Docker builds with Kaniko (drupal, nginx, drush)
 - **IaC:** Terraform for infrastructure and application deployment
@@ -87,12 +88,18 @@ Developer → GitHub (branch) → GitLab Mirror → CI/CD → AWS ECS
 **Branch to Environment Mapping:**
 - `development` → Dev site (automatic deployment)
 - `staging` → Stage site (manual trigger, includes security scans)
-- `main` → Production (manual pipeline trigger)
+- GitHub `vMAJOR.MINOR.PATCH` tag → approved release manifest in the GitLab mirror
+- Separate `drupalcloudproduction` repository, protected `master` → production using `RELEASE_VERSION`
 
 **Pipeline Stages:**
 - Development branch: Build → Deploy → Update (~10-15 min)
 - Staging branch: Build → Test → Scan → Deploy → Update (~25-35 min)
-- Main branch: Promote (re-tag images) → Deploy → Update (~5-10 min) — no rebuild, uses stage-tested images
+- Release tag pipeline: publish the already-approved staging candidate (no rebuild)
+- Production project: verify manifest → digest-preserving copy → plan → manual apply → Drush updates
+
+Release publication is opt-in (`RELEASES_ENABLED=false` by default). See the
+[setup and rollout requirements](docs/DEPLOYMENT_ARCHITECTURE.md#required-setup-before-activation).
+Application `main` is not currently the production deployment trigger.
 
 ## Quick Commands
 
@@ -123,19 +130,14 @@ Developer → GitHub (branch) → GitLab Mirror → CI/CD → AWS ECS
 **Automatic Build Detection:**
 By default, `scripts/push-dev.sh` analyzes changed files and automatically determines if a full build is required.
 
-**Files requiring full build (auto-detected):**
-- ❌ `composer.json` or `composer.lock` (module dependencies)
-- ❌ `package.json` or `package-lock.json` (theme dependencies)
-- ❌ Theme source files (`.scss`, `.js` in `epa_theme/`)
-- ❌ `Dockerfile` or build scripts
-- ❌ `.gitlab-ci.yml` or CI/CD configuration
+**Rebuild required:** Any change under services/drupal/ (including PHP, Twig,
+custom modules, config and Drush commands), Docker build inputs, or relevant CI
+configuration. These files are baked into container images.
 
-**Files NOT requiring build (deploy-only):**
-- ✅ Custom modules in `web/modules/custom/`
-- ✅ Custom theme templates (`.twig`, `.php`)
-- ✅ Configuration files in `config/`
-- ✅ Drush commands
-- ✅ Documentation files
+**Skip-build:** Reuses development-latest contents; it cannot deploy newly edited
+application files. Reserve it for deliberate redeployment/maintenance of existing
+images or changes that do not affect the application artifact. Use --force-build
+when uncertain; the helper's detection is a conservative heuristic, not provenance.
 
 **Manual Override Flags:**
 - Use `--skip-build` to force skip when you know images are compatible
@@ -145,7 +147,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#helpful-commands) for complete command ref
 
 ## CI/CD
 
-- **Active System:** GitLab CI (`.gitlab-ci.yml` and `.gitlab/docker.yml`)
+- **Active System:** GitLab CI (`.gitlab-ci.yml`, `.gitlab/release.yml`, security templates and Teams include); `.gitlab/docker.yml` is an unused child-pipeline template in the current root configuration
 - **Deprecated:** Buildkite pipelines (`.buildkite/`) - retained for historical reference only
 - **Deployment Pipeline:** GitHub → GitLab Mirror → Docker Build → AWS ECS
 
@@ -165,7 +167,7 @@ By default, pipelines on `staging` build images and deploy only to the stage env
 
 **What happens:**
 - The `build:drupal:stage` job builds images for both `stage` and `dev` (dev builds are skipped unless `DEPLOY_TO_DEV=true`).
-- Stage deploy jobs run automatically (with full Test/Scan stages).
+- Stage init/plan jobs run automatically; applies and Drush updates require manual actions. Release mode makes those actions blocking.
 - The dev deploy job stays **manual** when triggered from `staging`, so you must click the play button after stage validation.
 
 Notes:

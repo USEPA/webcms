@@ -28,42 +28,33 @@ For the branching and promotion rules that drive the pipeline, see
 
 ## Architecture
 
-Code is hosted on GitHub and deployed through a GitLab mirror into AWS ECS:
+GitHub `USEPA/webcms` owns Drupal source and release tags. Its GitLab mirror
+`drupalcloud/drupalclouddeployment` builds and deploys dev/stage. Independent
+GitLab project `production/drupalcloudproduction/drupalcloudproduction` owns
+production deployment configuration and runs on protected `master`.
 
-```
-GitHub (USEPA/webcms)
-    │  mirror sync (every ~30 min, or manual "Update now")
-    ▼
-GitLab (drupalcloud/drupalclouddeployment)
-    │  CI/CD pipeline (.gitlab-ci.yml)
-    ▼
-AWS ECS (Fargate) — dev, stage, and production services
-```
+Staging approves a candidate containing the three build digests. A protected
+GitHub SemVer tag at that exact commit publishes a release manifest through
+the mirror. Production accepts RELEASE_VERSION, copies that bundle with Skopeo
+without rebuilding, verifies digests, and passes them to Terraform.
 
-- **GitHub** is the source of truth: all development, review, and version
-  history live here.
-- **GitLab** holds the infrastructure runners and orchestrates builds and
-  deployments. It pulls from the GitHub mirror.
-- **AWS ECS** runs the application. Each site/language pair (English and Spanish)
-  is its own ECS service; deployments are rolling and zero-downtime.
-
-Because the GitLab mirror does not auto-trigger pipelines (a deliberate
-permission restriction), deployments are triggered explicitly — by
-[`push-dev.sh`](../push-dev.sh), [`trigger-pipeline.sh`](../trigger-pipeline.sh),
-or the GitLab pipeline UI. See
-[`.gitlab/DEPLOYMENT_WORKFLOW.md`](../.gitlab/DEPLOYMENT_WORKFLOW.md) for the
-step-by-step manual flow.
+Mirror synchronization and pipeline triggering depend on project settings. Sync
+tags and explicitly run the mirrored tag pipeline if necessary; do not assume a
+GitHub tag automatically starts production. See
+[Deployment Architecture](DEPLOYMENT_ARCHITECTURE.md) and [Versioning](../VERSIONING.md).
 
 ## Branch-to-Environment Mapping
 
 | Branch | Environment | Trigger | Security scans | Typical duration |
 |--------|-------------|---------|----------------|------------------|
-| `development` | Dev | Automatic via `push-dev.sh` | No (kept fast) | ~10–15 min full build; ~3–5 min skip-build |
-| `staging` | Stage | Push to `staging` (manual promotion) | Yes (SAST, dependency, secret, image) | ~25–35 min |
-| `main` | Production | Manual pipeline trigger on GitLab | Promotes stage-tested images (no rebuild) | ~5–10 min |
+| development | Dev | Explicit pipeline or deployment helper | Selected analyzers/template rules; offline release tests run | Measure in your runners |
+| staging | Stage | Sync mirror/start pipeline, then manual applies/updates | Configured analyzers; release mode blocks on named scanner execution | Measure in your runners |
+| GitHub stable SemVer tag | Release publication | Approved mirrored tag pipeline | Uses approved staging candidate | No application build |
+| Production repo `master` | Production | RELEASE_VERSION, manual applies | Consumes reviewed release manifest | Depends on Terraform/ECS |
 
 The `development` branch trades security scanning for speed; the `staging` branch
-runs the full security suite before anything is eligible for production. See
+runs configured security jobs; release eligibility additionally requires the
+blocking release-mode execution gates and human review. See
 [Security Scanning](#security-scanning).
 
 ## Pipeline Stages
@@ -74,15 +65,15 @@ branch and on pipeline variables.
 
 | Stage | Purpose | Runs on |
 |-------|---------|---------|
-| `Build` | Build the `drupal`, `nginx`, and `drush` Docker images (Kaniko) | All branches (skippable — see [Skip-Build](#skip-build--build-detection)) |
-| `Test` | SAST, dependency scanning, secret detection | `staging` only |
+| `Build` | Build Drupal/nginx/Drush; record staging digests | development/staging only, never release tags |
+| `Test` | Offline release tests plus configured security analyzers | Release tests on all admitted pipelines; security analyzers follow template/branch rules |
 | `Scan` | Prisma Cloud image vulnerability scanning | `staging` only |
-| `Infrastructure:Preprod:Init/Validate/Plan/Apply` | Provision/adjust shared preproduction infrastructure via Terraform (apply requires manual approval) | `staging` |
-| `Deploy:Dev:Init/Validate/Plan/Apply` | Terraform deploy to the dev ECS services | `development`; or `staging` when `DEPLOY_TO_DEV=true` (manual) |
-| `Deploy:Stage:Init/Validate/Plan/Apply` | Terraform deploy to the stage ECS services (English + Spanish, parallel) | `staging` |
+| `Infrastructure:Preprod:Init/Plan/Apply` | Provision/adjust shared preproduction infrastructure; current apply is automatic | `staging` |
+| `Deploy:Dev:Init/Plan/Apply` | Terraform deploy to the dev ECS services | `development`; or `staging` when `DEPLOY_TO_DEV=true` (manual) |
+| `Deploy:Stage:Init/Plan/Apply` | Terraform deploy to the stage ECS services (English + Spanish, parallel) | `staging` |
 | `Update` | Drush database updates and config import via ECS tasks (parallel by site/language) | After a successful deploy |
 | `Artifacts` | Create deployment artifacts | After deploy |
-| `Release` | Create GitLab releases | After deploy |
+| `Release` | Manually approve/publish candidate and SemVer manifests | Protected staging or stable tags; RELEASES_ENABLED=true |
 
 The deploy stages follow the standard Terraform lifecycle — **Init → Validate →
 Plan → Apply** — so every infrastructure change is planned before it is applied.
@@ -99,65 +90,63 @@ is rejected.
 
 The typical paths:
 
-- **Dev:** `./push-dev.sh` from your machine. It pushes to GitHub, helps sync the
+- **Dev:** `./scripts/push-dev.sh` from your machine. It pushes to GitHub, helps sync the
   mirror, and triggers the `development` pipeline. It also auto-detects whether a
   full build is needed (see below).
-- **Stage:** push to the `staging` branch; the stage pipeline runs automatically.
-- **Production:** sync the mirror and trigger the pipeline manually on the `main`
-  branch in the GitLab UI.
+- **Stage:** promote through a reviewed PR, sync the mirror and run its staging
+  pipeline if necessary. Approve both language applies/updates; mirror auto-trigger
+  behavior is an external project setting, not guaranteed by workflow rules.
+- **Release:** tag the approved candidate in GitHub, sync the mirror and approve
+  release:publish in its tag pipeline.
+- **Production:** run the separate production repository pipeline on protected
+  master with RELEASE_VERSION, then review/approve both language deployments.
 
 ## Build Once, Deploy Many
 
-A core safety property of this pipeline: **the images deployed to production are
-the same images that were built and tested on stage.**
+The staging pipeline records Kaniko digest artifacts for Drupal, nginx and Drush.
+After both language deployments/updates, security review and QA, release:candidate
+stores the exact approved bundle keyed by source SHA. release:publish binds a
+protected GitHub SemVer tag to that same candidate; tag pipelines do not rebuild.
 
-1. The `staging` pipeline builds the Docker images and runs the full security
-   suite against them.
-2. The release is tagged on `staging` (see
-   [Release Tagging Process](GIT_WORKFLOW.md#release-tagging-process)).
-3. The `main` (production) pipeline **promotes** those tagged images — it does
-   not rebuild. This guarantees production runs exactly what stage validated.
+Production's Skopeo copy uses --all --preserve-digests, rejects conflicting or
+mutable destination tags, and verifies all images before emitting deployment
+inputs. Terraform references repository@sha256 digests. The separate database
+initialization tooling image remains outside the application release bundle.
+
+The release feature is disabled until the package registry, tag protection,
+job-token permissions and ECR immutability prerequisites are configured. Existing
+Prisma is advisory outside release mode. In release mode named scanner jobs must
+succeed, but their exit codes alone do not establish a vulnerability policy.
+Human approval must review findings, Secret Detection results and QA.
 
 ## Skip-Build & Build Detection
 
-For the `development` branch, rebuilding Docker images is often unnecessary —
-many changes (custom modules, config, Twig templates, docs) do not affect the
-image. `push-dev.sh` analyzes the changed files and chooses automatically:
+The dev helper checks application build-context changes conservatively. Every
+change under services/drupal/ requires a rebuild, including PHP, custom modules,
+Twig, config and Drush commands: the Dockerfile COPYs them into the images.
 
-- **Full build** when build-affecting files change: `composer.json` /
-  `composer.lock` / `composer.patches.json`, theme source (`*.scss`, `*.js`,
-  `source/`, Gulp config), `package.json` / `package-lock.json`, any
-  `Dockerfile`, build scripts, `docker-compose*`, or `.gitlab-ci.yml`.
-- **Deploy-only** (reuse `:development-latest` images) for everything else:
-  custom modules, `config/`, Drush commands, non-compiled Twig/PHP templates,
-  and documentation.
-
-Manual overrides: `./push-dev.sh --force-build` and `./push-dev.sh --skip-build`.
-You can also set `SKIP_BUILD=true` directly when triggering a pipeline from the
-GitLab UI. Full detail and examples live in
-[CONTRIBUTING.md](../CONTRIBUTING.md#automatic-build-detection--skip-build-deployments).
-
-> Removing a Composer module is always a full build, and must follow the
-> [Config Sync Workflow](../services/drupal/CONFIG_SYNC_WORKFLOW.md) — never
-> skip-build a module removal.
+SKIP_BUILD=true only reuses development-latest. It does not inject new source
+files into a container. Use ./scripts/push-dev.sh --force-build when uncertain;
+reserve --skip-build for intentional reuse of existing contents. Release candidate
+builds never use floating dev tags. See [Contributing](../CONTRIBUTING.md#automatic-build-detection--skip-build-deployments).
 
 ## Security Scanning
 
-Security scanning runs on the **`staging` branch only**, so that everything bound
-for production is scanned, while the dev branch stays fast.
+The root YAML includes GitLab SAST, dependency and Secret Detection templates.
+Local rules scope Semgrep/Gemnasium and Prisma to staging; Secret Detection keeps
+its included template rules. Do not claim all analyzers are staging-only or that
+vendor files are scanned without inspecting the server's merged configuration.
 
-- **Test stage:** SAST (Semgrep), Dependency Scanning (Gemnasium), Secret
-  Detection — included from GitLab's built-in templates.
-- **Scan stage:** Prisma Cloud image scanning for the `drupal`, `nginx`, and
-  `drush` containers.
+With RELEASES_ENABLED=true, candidate capture explicitly waits for Semgrep,
+Gemnasium, three Prisma jobs and both language applies/updates; those jobs are
+blocking in release mode. Outside that mode Prisma remains advisory. Scanner
+completion does not imply zero findings or enforce an undocumented threshold.
 
-GitLab's security templates expose **configuration-only** parent jobs (`sast`,
-`dependency_scanning`, `secret_detection`) that must not be given executable
-`rules`, plus executable analyzer jobs (`semgrep-sast`,
-`gemnasium-dependency_scanning`, `secret_detection`) where branch rules belong.
-Getting this wrong produces *"job is used for configuration only"* errors. The
-full root-cause analysis and the safe override pattern are documented in
-[`.gitlab/SECURITY_SCANNING_TROUBLESHOOTING.md`](../.gitlab/SECURITY_SCANNING_TROUBLESHOOTING.md).
+Template job names/behavior vary by installed GitLab version. Some expose
+configuration-only parents such as sast/dependency_scanning; secret_detection is
+an executable job in the template described by the troubleshooting guide. Always
+use server-side merged CI lint to verify the actual template and job scripts.
+See [Security Troubleshooting](../.gitlab/SECURITY_SCANNING_TROUBLESHOOTING.md).
 
 ## Advanced Pipeline Variables
 
@@ -166,7 +155,8 @@ Set these as CI/CD variables when triggering a pipeline from the GitLab UI
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `SKIP_BUILD` | `false` | Skip the `Build` stage and reuse `:development-latest` images. |
+| `RELEASES_ENABLED` | `false` | Enable protected candidate/tag manifest publication after setup. |
+| `SKIP_BUILD` | `false` | Skip dev image builds and reuse development-latest; does not deploy new application source. |
 | `DEPLOY_TO_DEV` | `false` | On the `staging` branch, also build for and deploy to dev (the dev deploy job stays **manual**). Ignored on `development`. |
 | `WEBCMS_SITE_FILTER` | unset | On the `staging` branch, restrict deployment to a single site: `stage` (stage English + Spanish) or `dev` (dev only, with `DEPLOY_TO_DEV=true`). Ignored on `development`. |
 
@@ -186,19 +176,21 @@ troubleshooting: [`.gitlab/TEAMS_NOTIFICATIONS.md`](../.gitlab/TEAMS_NOTIFICATIO
 ## Automated Back-Merge
 
 After any push to `main`, the `open-backmerge-pr` job opens a GitHub PR from
-`main` → `development` so the integration branch never drifts behind production.
+`main` → `development` as a branch-maintenance aid. This is not triggered by production deployment and
+does not prove that main represents the running release.
 It is idempotent (skips if an open back-merge PR already exists). See
 [docs/GIT_WORKFLOW.md → Automated Back-Merge](GIT_WORKFLOW.md#automated-back-merge)
 for the job definition and required `GITHUB_TOKEN` setup.
 
 ## Performance Optimizations
 
-The development path is tuned to be substantially faster than stage by building
-fewer images, skipping security scanning, parallelizing Terraform validation,
-and reusing cached layers (Kaniko `--cache-ttl=168h`). The dev pipeline runs in
-roughly 10–15 minutes versus 25–35 for stage. The full list of optimizations,
-their locations in `.gitlab-ci.yml`, and the safety rationale are in
-[`.gitlab/PIPELINE_OPTIMIZATIONS.md`](../.gitlab/PIPELINE_OPTIMIZATIONS.md).
+The current dev build passes --cache=false. The staging build passes --cache and
+a dedicated cache repository through KANIKO_CACHE_ARGS. Neither active command
+sets --cache-ttl=168h nor --cache-copy-layers=true. Dev init then validate execute
+sequentially within the same job; they are not parallel Terraform operations.
+Dev plan omits the plan-json report. Measure real durations/cache behavior in job
+logs; there are no measured speedup guarantees in this change. See
+[Pipeline Optimizations](../.gitlab/PIPELINE_OPTIMIZATIONS.md).
 
 ## Troubleshooting
 
@@ -207,7 +199,7 @@ their locations in `.gitlab-ci.yml`, and the safety rationale are in
 | Pipeline did not start after a push | Mirror not synced yet — sync manually, then re-trigger. See [`.gitlab/DEPLOYMENT_WORKFLOW.md`](../.gitlab/DEPLOYMENT_WORKFLOW.md). |
 | `push-dev.sh` runs but no pipeline appears | GitLab token expired/invalid, or mirror not synced. See [CONTRIBUTING.md → Troubleshooting](../CONTRIBUTING.md#gitlab-pipeline-fails-to-trigger). |
 | Pipeline rejected before any job runs | GitLab CI config merge issue (often a security-template override). See [`.gitlab/SECURITY_SCANNING_TROUBLESHOOTING.md`](../.gitlab/SECURITY_SCANNING_TROUBLESHOOTING.md). |
-| Skip-build deploy fails with "image not found" | No `:development-latest` image yet — run a full build first (`./push-dev.sh`). |
+| Skip-build deploy fails with "image not found" | No `:development-latest` image yet — run a full build first (`./scripts/push-dev.sh --force-build`). |
 | Changes deployed but not visible | Browser or Drupal cache, or wrong image deployed. See [CONTRIBUTING.md → Troubleshooting](../CONTRIBUTING.md#changes-not-visible-after-deployment). |
 | Deployment failed mid-pipeline | Open the failed job's logs; common causes: AWS credentials expired, Terraform state locked, Docker build error. |
 
@@ -216,8 +208,8 @@ their locations in `.gitlab-ci.yml`, and the safety rationale are in
 | Topic | Authoritative source |
 |-------|----------------------|
 | Full pipeline definition | [`.gitlab-ci.yml`](../.gitlab-ci.yml) |
-| Docker build jobs | [`.gitlab/docker.yml`](../.gitlab/docker.yml) |
-| Terraform jobs | [`.gitlab/terraform.yml`](../.gitlab/terraform.yml) |
+| Active Docker build jobs | .gitlab-ci.yml build:drupal:dev / build:drupal:stage; .gitlab/docker.yml is an unused child template |
+| Active Terraform jobs | .gitlab-ci.yml; .gitlab/terraform.yml is an unused child template |
 | Teams notifications | [`.gitlab/teams-notifications.yml`](../.gitlab/teams-notifications.yml), [`.gitlab/TEAMS_NOTIFICATIONS.md`](../.gitlab/TEAMS_NOTIFICATIONS.md) |
 | Manual deploy flow | [`.gitlab/DEPLOYMENT_WORKFLOW.md`](../.gitlab/DEPLOYMENT_WORKFLOW.md) |
 | Pipeline optimizations | [`.gitlab/PIPELINE_OPTIMIZATIONS.md`](../.gitlab/PIPELINE_OPTIMIZATIONS.md) |
