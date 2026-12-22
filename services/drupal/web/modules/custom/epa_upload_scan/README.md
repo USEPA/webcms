@@ -96,8 +96,8 @@ Section 508 testing.
 On an isolated DDEV site with this module enabled and `clamav.settings`
 pointing to a reachable fresh daemon, run
 `ddev drush php:script web/modules/custom/epa_upload_scan/tests/integration.php`.
-The script temporarily exercises policy failures and restores scanner config
-in finally. It creates no file entities or content. It tests the real engine
+The script simulates policy failures with in-memory overrides and leaves
+stored scanner configuration unchanged. It creates no file entities or content. It tests the real engine
 and Drupal event path; it does not qualify browser transport, S3 persistence
 or large-file/expanded-archive boundaries.
 

@@ -8,6 +8,7 @@
 use Drupal\Core\Site\Settings;
 use Drupal\file\Entity\File;
 use Drupal\clamav\Config;
+use Drupal\clamav\EventSubscriber\FileValidationSubscriber;
 use Drupal\clamav\Scanner;
 use Drupal\epa_upload_scan\UploadPolicy;
 use Drupal\epa_upload_scan\EventSubscriber\UploadValidationSubscriber;
@@ -18,7 +19,12 @@ if (getenv('IS_DDEV_PROJECT') !== 'true') {
   throw new RuntimeException('DDEV only');
 }
 $factory = \Drupal::configFactory();
-$original = $factory->getEditable('clamav.settings')->getRawData();
+// Test effective settings without changing the site's stored scanner policy.
+$scannerSettings = $factory->get('clamav.settings');
+$effective = $scannerSettings->get();
+$override = static function (array $changes) use ($scannerSettings, $effective): void {
+  $scannerSettings->setSettingsOverride(array_replace_recursive($effective, $changes));
+};
 $settings = Settings::getAll();
 $paths = [];
 $check = static function ($pass, $message) {
@@ -38,7 +44,13 @@ $contents = static function ($text) use (&$paths) {
 };
 try {
   new Settings(array_replace($settings, ['epa_upload_scan' => ['maximum_bytes' => 128 * 1024 * 1024]]));
-  $check(\Drupal::service('clamav.file_validation_subscriber') instanceof UploadValidationSubscriber, 'Exactly the EPA subscriber replaces contrib validation.');
+  $scanners = [];
+  foreach (\Drupal::service('event_dispatcher')->getListeners(FileValidationEvent::class) as $listener) {
+    if (is_array($listener) && ($listener[0] instanceof UploadValidationSubscriber || $listener[0] instanceof FileValidationSubscriber)) {
+      $scanners[] = get_class($listener[0]);
+    }
+  }
+  $check($scanners === [UploadValidationSubscriber::class], 'Exactly the EPA subscriber replaces contrib validation.');
   $policy = $makePolicy();
   $check($policy->ready(), 'Real daemon and fresh signatures satisfy policy.');
   $clean = $contents('EPA clean upload acceptance fixture.');
@@ -62,13 +74,13 @@ try {
   ]));
   $check(!$policy->ready(), 'Stale signatures block uploads.');
   new Settings(array_replace($settings, ['epa_upload_scan' => ['maximum_bytes' => 128 * 1024 * 1024]]));
-  $factory->getEditable('clamav.settings')->set('enabled', FALSE)->save();
+  $override(['enabled' => FALSE]);
   $check(!$makePolicy()->ready(), 'Disabled integration is refused.');
-  $factory->getEditable('clamav.settings')->set('enabled', TRUE)->set('outage_action', 1)->save();
+  $override(['outage_action' => 1]);
   $check(!$makePolicy()->ready(), 'Allow-unchecked configuration is refused.');
-  $factory->getEditable('clamav.settings')->set('outage_action', 0)->set('scan_mode', 1)->save();
+  $override(['scan_mode' => 1]);
   $check(!$makePolicy()->ready(), 'Executable adapter is refused.');
-  $factory->getEditable('clamav.settings')->set('scan_mode', 0)->set('mode_daemon_tcpip.port', 3311)->save();
+  $override(['mode_daemon_tcpip' => ['port' => 3311]]);
   $check(!$makePolicy()->ready(), 'Unreachable daemon fails closed.');
   $withoutPolicy = $settings;
   unset($withoutPolicy['epa_upload_scan']);
@@ -76,7 +88,7 @@ try {
   $check(!$makePolicy()->ready(), 'Missing explicit application ceiling blocks uploads.');
 } finally {
   new Settings($settings);
-  $factory->getEditable('clamav.settings')->setData($original)->save();
+  $factory->reset('clamav.settings');
   foreach ($paths as $p) {
     unlink($p);
   }
