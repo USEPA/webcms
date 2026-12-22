@@ -1,0 +1,4 @@
+services:
+  epa_upload_scan.policy:
+    class: Drupal\epa_upload_scan\UploadPolicy
+    arguments: ['@clamav', '@clamav_config', '@settings', '@lock', '@datetime.time', '@file_system']

@@ -1,0 +1,24 @@
+<?php
+
+/**
+ * @file
+ * Reports upload scanner readiness.
+ */
+
+/**
+ * Implements hook_requirements().
+ */
+function epa_upload_scan_requirements($phase): array {
+  if ($phase !== 'runtime') {
+    return [];
+  }
+  $ready = \Drupal::service('epa_upload_scan.policy')->ready();
+  return [
+    'epa_upload_scan' => [
+      'title' => t('EPA upload malware scanning'),
+      'value' => $ready ? t('Ready') : t('Uploads blocked: scanner or policy unavailable.'),
+      'severity' => $ready ? REQUIREMENT_OK : REQUIREMENT_ERROR,
+      'description' => t('Uses contrib ClamAV for new files passed through Drupal file validation. Run drush epa-upload-scan:audit to review other upload paths.'),
+    ],
+  ];
+}
