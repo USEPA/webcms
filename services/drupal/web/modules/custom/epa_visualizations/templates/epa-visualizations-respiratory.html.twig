@@ -1,0 +1,529 @@
+<div class="epa-respiratory">
+  <noscript>
+    <p>{{ 'This interactive model requires JavaScript and WebGL. Model instructions are available on the EPA Human Respiratory System Model website.'|t }}</p>
+  </noscript>
+  <p role="status" data-part="lung-status">Loading respiratory model…</p>
+
+  <div data-part="lung-alert" class="usa-alert usa-alert--error" role="alert" hidden>
+    <div class="usa-alert__body">
+      <p class="usa-alert__heading">Model error</p>
+      <p class="usa-alert__text">Error</p>
+    </div>
+  </div>
+
+  <div data-part="lung-progress-panel" class="padding-x-2" hidden>
+    <label class="usa-label" data-for="lung-progress">Generation progress</label>
+    <progress data-part="lung-progress" class="width-full" max="100" value="0">0%</progress>
+    <div data-part="lung-progress-text" role="status" class="usa-hint">Not started</div>
+  </div>
+
+  <div data-part="lung-model-app" class="grid-container padding-y-4">
+    <div class="grid-row grid-gap-3">
+      <div class="desktop:grid-col-8">
+        <h2 class="font-heading-xl margin-top-0">Human Respiratory System Model</h2>
+        <p class="usa-intro">
+          The Human Respiratory System Model generates a 3-D surface mesh of the human respiratory system from
+          the tip of the nose to the lower lung regions.
+        </p>
+
+        <div
+          data-part="lung-viewer"
+          class="border-1px border-base-lighter"
+          role="img"
+          aria-label="3D head and respiratory tract. Adjust the model using the following controls."
+        ></div>
+        <div role="group" aria-label="Camera controls">
+          <button class="usa-button usa-button--outline" type="button" data-camera="left">Rotate left</button
+          ><button class="usa-button usa-button--outline" type="button" data-camera="right">
+            Rotate right</button
+          ><button class="usa-button usa-button--outline" type="button" data-camera="up">Rotate up</button
+          ><button class="usa-button usa-button--outline" type="button" data-camera="down">Rotate down</button
+          ><button class="usa-button usa-button--outline" type="button" data-camera="in">Zoom in</button
+          ><button class="usa-button usa-button--outline" type="button" data-camera="out">Zoom out</button>
+        </div>
+
+        <div class="grid-row grid-gap-2 flex-align-center margin-top-2">
+          <div class="tablet:grid-col-auto">
+            <button
+              data-part="lung-autorotate"
+              class="usa-button usa-button--outline margin-0"
+              type="button"
+              aria-pressed="false"
+            >
+              Autorotate
+            </button>
+          </div>
+          <div class="tablet:grid-col-auto">
+            <button
+              data-part="lung-orbit"
+              class="usa-button usa-button--outline margin-0"
+              type="button"
+              aria-pressed="true"
+            >
+              Orbit Control
+            </button>
+          </div>
+          <div class="tablet:grid-col-fill">
+            <label class="usa-label margin-top-0" data-for="lung-transparency"
+              >Transparency <span data-part="lung-transparency-value">0</span></label
+            >
+            <input data-part="lung-transparency" class="usa-range" type="range" min="0" max="100" value="0" />
+          </div>
+        </div>
+        <div class="margin-top-2">
+          <button data-part="lung-reset-model" class="usa-button usa-button--outline margin-0" type="button">
+            Clear airway selection
+          </button>
+        </div>
+      </div>
+
+      <div class="desktop:grid-col-4">
+        <div class="border-1px border-base-lighter padding-2">
+          <div
+            class="border-bottom-1px border-base-lighter margin-bottom-2"
+            role="tablist"
+            aria-label="Model sections"
+          >
+            <button
+              data-part="lung-tab-model"
+              class="usa-button usa-button--unstyled padding-x-1 padding-y-1 margin-right-1"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-aria-controls="lung-panel-model"
+            >
+              Model options
+            </button>
+            <button
+              data-part="lung-tab-upper"
+              class="usa-button usa-button--unstyled padding-x-1 padding-y-1 margin-right-1"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-aria-controls="lung-panel-upper"
+            >
+              Upper airway
+            </button>
+            <button
+              data-part="lung-tab-lower"
+              class="usa-button usa-button--unstyled padding-x-1 padding-y-1"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-aria-controls="lung-panel-lower"
+            >
+              Lower airway
+            </button>
+          </div>
+
+          <div
+            data-part="lung-panel-model"
+            class="usa-form"
+            role="tabpanel"
+            data-aria-labelledby="lung-tab-model"
+          >
+            <label class="usa-label" data-for="lung-base-model">Base model</label>
+            <select data-part="lung-base-model" class="usa-select" name="base-model">
+              <option value="male-closed">Male Closed Mouth</option>
+              <option value="female-closed">Female Closed Mouth</option>
+              <option value="male-open">Male Open Mouth</option>
+              <option value="female-open">Female Open Mouth</option>
+            </select>
+
+            <fieldset class="usa-fieldset margin-top-3">
+              <legend class="usa-legend font-heading-md">Race [%]</legend>
+
+              <label class="usa-label" data-for="lung-african">African</label>
+              <div class="grid-row grid-gap-1 flex-align-center">
+                <div class="grid-col-fill">
+                  <input
+                    data-part="lung-african"
+                    class="usa-range"
+                    data-morph-index="0"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage African"
+                  />
+                </div>
+                <div class="grid-col-3">
+                  <input
+                    class="usa-input"
+                    type="number"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage African numeric value"
+                  />
+                </div>
+              </div>
+
+              <label class="usa-label" data-for="lung-east-asian">East Asian</label>
+              <div class="grid-row grid-gap-1 flex-align-center">
+                <div class="grid-col-fill">
+                  <input
+                    data-part="lung-east-asian"
+                    class="usa-range"
+                    data-morph-index="1"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage East Asian"
+                  />
+                </div>
+                <div class="grid-col-3">
+                  <input
+                    class="usa-input"
+                    type="number"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage East Asian numeric value"
+                  />
+                </div>
+              </div>
+
+              <label class="usa-label" data-for="lung-european">European</label>
+              <div class="grid-row grid-gap-1 flex-align-center">
+                <div class="grid-col-fill">
+                  <input
+                    data-part="lung-european"
+                    class="usa-range"
+                    data-morph-index="2"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage European"
+                  />
+                </div>
+                <div class="grid-col-3">
+                  <input
+                    class="usa-input"
+                    type="number"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage European numeric value"
+                  />
+                </div>
+              </div>
+
+              <label class="usa-label" data-for="lung-south-asian">South Asian</label>
+              <div class="grid-row grid-gap-1 flex-align-center">
+                <div class="grid-col-fill">
+                  <input
+                    data-part="lung-south-asian"
+                    class="usa-range"
+                    data-morph-index="3"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage South Asian"
+                  />
+                </div>
+                <div class="grid-col-3">
+                  <input
+                    class="usa-input"
+                    type="number"
+                    min="0"
+                    max="100"
+                    value="0"
+                    aria-label="Percentage South Asian numeric value"
+                  />
+                </div>
+              </div>
+            </fieldset>
+            <hr />
+            <label class="usa-label margin-top-2" data-for="lung-age">Age</label>
+            <div class="grid-row grid-gap-1 flex-align-center">
+              <div class="grid-col-fill">
+                <input
+                  data-part="lung-age"
+                  class="usa-range"
+                  data-morph-index="4"
+                  type="range"
+                  min="18"
+                  max="70"
+                  value="20"
+                  aria-label="Age"
+                />
+              </div>
+              <div class="grid-col-3">
+                <input
+                  class="usa-input"
+                  type="number"
+                  min="18"
+                  max="70"
+                  value="20"
+                  aria-label="Age numeric value"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div
+            data-part="lung-panel-upper"
+            class="usa-form"
+            role="tabpanel"
+            data-aria-labelledby="lung-tab-upper"
+            hidden
+          >
+            <div data-part="lung-upper-options">
+              <h3>Default Internal Upper Airways</h3>
+              <p>Nasal Cavity, Pharynx, Oral Cavity, Larynx, Upper Trachea</p>
+              <button data-part="lung-use-default-upper" class="usa-button" type="button">
+                Use Default Upper Airways
+              </button>
+              <h3>Free-Form Deformation</h3>
+              <p>
+                FFD encloses one of the models within a cube and deforms the model by moving the control
+                points of the cube.
+              </p>
+              <button data-part="lung-use-ffd" class="usa-button" type="button">Use FFD Upper Airways</button>
+            </div>
+          </div>
+
+          <div
+            data-part="lung-panel-lower"
+            class="usa-form"
+            role="tabpanel"
+            data-aria-labelledby="lung-tab-lower"
+            hidden
+          >
+            <div data-part="lung-lower-options">
+              <fieldset class="usa-fieldset">
+                <legend class="usa-legend font-heading-md">Height</legend>
+                <div class="grid-row grid-gap-1 flex-align-center">
+                  <div class="grid-col-fill">
+                    <input
+                      class="usa-input"
+                      aria-label="Height"
+                      data-part="lung-height"
+                      name="height"
+                      type="number"
+                      min="1"
+                      step="any"
+                      required
+                    />
+                  </div>
+                  <div class="grid-col-5">
+                    <div class="usa-radio">
+                      <input
+                        data-part="lung-meter"
+                        class="usa-radio__input"
+                        type="radio"
+                        data-unit="height-unit"
+                        value="m"
+                      />
+                      <label class="usa-radio__label" data-for="lung-meter">Meters</label>
+                    </div>
+                    <div class="usa-radio">
+                      <input
+                        data-part="lung-feet"
+                        class="usa-radio__input"
+                        type="radio"
+                        data-unit="height-unit"
+                        value="ft"
+                        checked
+                      />
+                      <label class="usa-radio__label" data-for="lung-feet">Feet</label>
+                    </div>
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="usa-fieldset margin-top-2">
+                <legend class="usa-legend font-heading-md">Weight</legend>
+                <div class="grid-row grid-gap-1 flex-align-center">
+                  <div class="grid-col-fill">
+                    <input
+                      class="usa-input"
+                      aria-label="Weight"
+                      data-part="lung-weight"
+                      name="weight"
+                      type="number"
+                      min="1"
+                      step="any"
+                      required
+                    />
+                  </div>
+                  <div class="grid-col-5">
+                    <div class="usa-radio">
+                      <input
+                        data-part="lung-kg"
+                        class="usa-radio__input"
+                        type="radio"
+                        data-unit="weight-unit"
+                        value="kg"
+                      />
+                      <label class="usa-radio__label" data-for="lung-kg">Kilograms</label>
+                    </div>
+                    <div class="usa-radio">
+                      <input
+                        data-part="lung-pound"
+                        class="usa-radio__input"
+                        type="radio"
+                        data-unit="weight-unit"
+                        value="lb"
+                        checked
+                      />
+                      <label class="usa-radio__label" data-for="lung-pound">Pounds</label>
+                    </div>
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="usa-fieldset margin-top-2">
+                <legend class="usa-legend font-heading-md">Selected model options</legend>
+                <dl class="usa-list--unstyled margin-0">
+                  <dt>Base model</dt>
+                  <dd data-part="lung-selected-base">Male Closed Mouth</dd>
+                  <dt>Race</dt>
+                  <dd data-part="lung-selected-race">
+                    <span class="display-block">African 0%</span>
+                    <span class="display-block">East Asian 0%</span>
+                    <span class="display-block">European 0%</span>
+                    <span class="display-block">South Asian 0%</span>
+                  </dd>
+                  <dt>Age</dt>
+                  <dd data-part="lung-selected-age">20</dd>
+                </dl>
+              </fieldset>
+
+              <div
+                data-part="lung-form"
+                class="margin-top-2"
+                role="group"
+                aria-label="Lower airway generation"
+              >
+                <button data-part="lung-accept" class="usa-button width-full" type="button">
+                  Review download options
+                </button>
+              </div>
+            </div>
+
+            <div data-part="lung-lower-results" hidden>
+              <h3>Save Surface Model</h3>
+              <p>Generate and download a stereolithography (STL) file with both airways.</p>
+              <button data-part="lung-save-surface" class="usa-button width-full" type="button">
+                Download STL
+              </button>
+
+              <h3>View surface model in Web browser</h3>
+              <p>This choice is suggested for users who have a high performance computer.</p>
+              <button data-part="lung-view-surface" class="usa-button width-full" type="button">
+                View in Web Browser
+              </button>
+
+              <button
+                data-part="lung-lower-results-back"
+                class="usa-button usa-button--outline width-full margin-top-3"
+                type="button"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div data-part="lung-ffd-page" class="grid-container padding-y-4" hidden>
+    <div class="border-1px border-base-lighter padding-2 lung-ffd-header">
+      <h2 class="margin-top-0">Internal upper airway</h2>
+      <p>
+        Control points: Press [Shift] to select multiple control points and adjust as desired, or select
+        points below and adjust their coordinates.
+      </p>
+      <div class="grid-row grid-gap-3 flex-align-start">
+        <div class="desktop:grid-col-8 lung-ffd-viewer-column">
+          <div
+            data-part="lung-ffd-mrz"
+            role="img"
+            aria-label="Upper airway deformation viewer"
+            class="lung-ffd-viewer"
+          ></div>
+          <div role="group" aria-label="Camera controls">
+            <button class="usa-button usa-button--outline" type="button" data-camera="left">
+              Rotate left</button
+            ><button class="usa-button usa-button--outline" type="button" data-camera="right">
+              Rotate right</button
+            ><button class="usa-button usa-button--outline" type="button" data-camera="up">Rotate up</button
+            ><button class="usa-button usa-button--outline" type="button" data-camera="down">
+              Rotate down</button
+            ><button class="usa-button usa-button--outline" type="button" data-camera="in">Zoom in</button
+            ><button class="usa-button usa-button--outline" type="button" data-camera="out">Zoom out</button>
+          </div>
+        </div>
+        <div class="desktop:grid-col-4 padding-2 lung-ffd-controls">
+          <h2 class="font-heading-md margin-top-0">Deformation controls</h2>
+          <label class="usa-label" data-for="lung-ffd-model">Upper airway model</label>
+          <select data-part="lung-ffd-model" class="usa-select lung-ffd-control-width">
+            <option>1 Left Nasal</option>
+            <option>2 Right Nasal</option>
+            <option>3 Pharynx</option>
+            <option>4 Oral Cavity</option>
+            <option>5 Larynx</option>
+            <option>6 Trachea</option>
+          </select>
+          <div class="usa-checkbox">
+            <input class="usa-checkbox__input" data-part="lung-ffd-face" type="checkbox" checked />
+            <label class="usa-checkbox__label" data-for="lung-ffd-face">Show face</label>
+          </div>
+          <div class="usa-checkbox">
+            <input class="usa-checkbox__input" data-part="lung-ffd-transform" type="checkbox" checked />
+            <label class="usa-checkbox__label" data-for="lung-ffd-transform">Show transform controls</label>
+          </div>
+          <label class="usa-label margin-top-2" data-for="lung-ffd-divisions">Divisions</label>
+          <select data-part="lung-ffd-divisions" class="usa-select lung-ffd-control-width">
+            <option>1</option>
+            <option>2</option>
+            <option>3</option>
+            <option>4</option>
+          </select>
+          <label class="usa-label margin-top-2" data-for="lung-ffd-transparency">Transparency</label>
+          <input
+            data-part="lung-ffd-transparency"
+            class="usa-range lung-ffd-control-width"
+            type="range"
+            min="1"
+            max="50"
+            value="50"
+          />
+          <label class="usa-label" data-for="lung-points">Control points</label>
+          <select multiple size="4" class="usa-select" data-part="lung-points"></select>
+          <fieldset class="usa-fieldset">
+            <legend class="usa-legend">Move selected points</legend>
+            <label class="usa-label" data-for="lung-x">X position</label
+            ><input data-part="lung-x" class="usa-input" type="number" step="any" /><label
+              class="usa-label"
+              data-for="lung-y"
+              >Y position</label
+            ><input data-part="lung-y" class="usa-input" type="number" step="any" /><label
+              class="usa-label"
+              data-for="lung-z"
+              >Z position</label
+            ><input data-part="lung-z" class="usa-input" type="number" step="any" /><button
+              type="button"
+              class="usa-button"
+              data-part="lung-move"
+            >
+              Move points
+            </button>
+          </fieldset>
+          <button data-part="lung-ffd-accept" class="usa-button width-full margin-top-3" type="button">
+            Apply airway changes
+          </button>
+        </div>
+      </div>
+    </div>
+    <button data-part="lung-ffd-back" class="usa-button usa-button--outline margin-top-2" type="button">
+      Back to upper airway options
+    </button>
+  </div>
+</div>

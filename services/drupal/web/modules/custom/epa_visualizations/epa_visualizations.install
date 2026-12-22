@@ -1,0 +1,28 @@
+<?php
+
+/**
+ * @file
+ * Reports incomplete deployments of respiratory model data.
+ */
+
+/**
+ * Implements hook_requirements().
+ */
+function epa_visualizations_requirements($phase): array {
+  if ($phase !== 'runtime') {
+    return [];
+  }
+
+  $available = TRUE;
+  for ($part = 1; $part <= 6; $part++) {
+    $file = __DIR__ . '/assets/mod_0' . $part . '.obj';
+    $available = $available && is_readable($file) && filesize($file) > 0;
+  }
+  return [
+    'epa_visualizations_airway' => [
+      'title' => t('Respiratory model default upper airway'),
+      'value' => $available ? t('Present') : t('One or more upper-airway OBJ assets are missing or empty.'),
+      'severity' => $available ? REQUIREMENT_OK : REQUIREMENT_ERROR,
+    ],
+  ];
+}

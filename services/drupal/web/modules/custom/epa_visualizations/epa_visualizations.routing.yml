@@ -1,0 +1,10 @@
+epa_visualizations.generate:
+  path: '/epa-visualizations/generate/{action}'
+  defaults:
+    _controller: '\Drupal\epa_visualizations\Controller\GenerationController::request'
+  requirements:
+    _permission: 'access content'
+    action: 'create|status|model'
+    _csrf_request_header_token: 'TRUE'
+  options:
+    no_cache: TRUE
