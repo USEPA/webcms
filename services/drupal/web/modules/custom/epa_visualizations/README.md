@@ -25,7 +25,10 @@ The supplied `mod_01.obj` through `mod_06.obj` are the upper-airway components.
 Default and editable upper airways use these same original components and the
 coordinate transform from the respiratory application. The original face
 meshes and their matching morph targets are also bundled without alteration.
-Three.js 0.180.0 and its loaders/controls retain their bundled license notices.
+I use one shared copy of Three.js 0.180.0 for both viewers. I include
+the upstream MIT license in `assets/js/LICENSE.txt`. The scientific assets
+come from the supplied EPA application. I have no separate redistribution
+license for those meshes and keep their provenance separate from Three.js.
 
 `models/NEW/newlaw.stl` is identified as a **lower** airway by the original EPA
 viewer. It must not be relabeled as a default upper airway. The supplied local
@@ -81,8 +84,8 @@ A client VPN alone cannot establish connectivity for a deployed Drupal server.
 
 ### Retiring the standalone viewer
 
-I serve the viewer from the module. I verified that the six JavaScript
-libraries, six upper-airway meshes and 24 face meshes match the supplied
+I serve the viewer from the module. I verified that the six upper-airway
+meshes and 24 face meshes match the supplied
 files byte for byte. The original script references the default age-70
 targets only. I excluded the 16 other age-70 meshes, 40 unused material
 files and the empty STL. Twig and Drupal behaviors replace the HTML and
@@ -186,6 +189,30 @@ audit. Their cleanup requires a separately approved retention decision and
 backup; the migration never deletes history. Restrict legacy Page Javascript
 and permissive text-format access after inventorying other applications that
 still rely on them. Uninstall this submodule after the migration is accepted.
+
+## Dependency maintenance
+
+I deploy the checked-in JavaScript assets. No browser CDN, import map or
+Node installation is required on the Drupal server. For a dependency update
+I use a clean development checkout of this module and run the following.
+
+```sh
+npm ci --ignore-scripts
+npm audit
+npm run build
+git diff --exit-code -- assets/js
+```
+
+The build copies the pinned upstream engine, core and license. It changes
+the five add-ons' bare imports to use the local engine. I review any diff
+when updating the lockfile, rerun browser tests and commit the matching
+assets with the lockfile. Playwright is a test-only dependency.
+
+I install PHP dependencies from the WebCMS Composer lockfile. Drupal core
+supplies Guzzle and PSR logging. The optional library depends on the separate
+EPA Upload Scan module, Drupal File, User and the provisioned ClamAV service.
+I use Drush 13 for the optional migration commands with EPA Layouts and Node.
+I keep the optional modules disabled until their prerequisites are available.
 
 ## Verification
 
