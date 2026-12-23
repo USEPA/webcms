@@ -21,13 +21,18 @@ Each block instance owns its scene and is cleaned up when Drupal unloads it.
 
 ## Anatomical assets and scientific boundaries
 
-The supplied `mod_01.obj` through `mod_06.obj` are the upper-airway components.
-Default and editable upper airways use these same original components and the
-coordinate transform from the respiratory application. The original face
+I use EPA's high-resolution upper airway by default (8,618 triangles).
+I retrieved `mod_01.obj` through `mod_06.obj` from
+[the EPA viewer](https://3dhrs.epa.gov/MIDDLE/SetDefaultModel.js) under
+`https://3dhrs.epa.gov/FFD/models/high/` on December 23, 2026. I verified
+all six files against a second download and bundled them in `assets/high/`.
+The supplied files in `assets/` match EPA's low-resolution set (740 triangles).
+Both sets use the original coordinate transform. The editor keeps the groups
+within each anatomical part together during deformation. The original face
 meshes and their matching morph targets are also bundled without alteration.
 I use one shared copy of Three.js 0.180.0 for both viewers. I include
 the upstream MIT license in `assets/js/LICENSE.txt`. The scientific assets
-come from the supplied EPA application. I have no separate redistribution
+come from the EPA application. I have no separate redistribution
 license for those meshes and keep their provenance separate from Three.js.
 
 `models/NEW/newlaw.stl` is identified as a **lower** airway by the original EPA
@@ -44,6 +49,45 @@ triangles. I also check decoded triangles in the browser. These checks cannot
 establish clinical validity, watertightness or a fused CFD-ready volume.
 The anatomical data and combined alignment require scientific
 owner acceptance for research use.
+
+## Inspecting and editing a model
+
+I use **View controls and cutaway** to see inside the preview. Choose an axis and
+move the depth slider with the arrow keys. Full view removes the cut. The
+renderer clips the display only, so a download always contains the full
+upper and lower surfaces.
+
+The block renders directly on the Drupal page without an iframe. The
+**Upper airway** tab keeps the viewer and tab row in place. Use the
+original shape to inspect all six parts in the viewer. The head and any
+lower surface are temporarily hidden. **Continue to lower airway** restores
+the camera and moves focus to the height field. **Edit upper airway** opens
+the workspace. **Back to upper airway options** returns without applying
+the draft. From the review, **Back to height and weight** keeps the measurements.
+**Back to upper airway** restores the selected resolution and returns focus
+to the default preview or the editor button. **Back to model options**
+returns to the base model. These actions keep the page URL unchanged. I use **Show only the selected part** to center that
+part, **Show triangle edges** to switch between wireframe and solid surfaces,
+and **Reset view** to reframe the camera. Applying changes includes all six
+parts even when only one is visible.
+
+Under **Upper airway**, choose **Low** for faster editing on slower devices.
+Use the default airway or apply changes in the editor to confirm the choice.
+Each resolution keeps its own draft for this page visit. Switching back
+restores the edited surface. The lower airway is generated separately and
+its resolution is unchanged. A missing file prompts a retry or a deliberate
+change of resolution.
+
+The editor keeps the last 20 moves for the current part and grid in memory.
+Undo and redo restore vertex positions and control points. Changing the
+part, grid or resolution clears its edit history. Apply airway changes to use the edited
+surface in the combined model.
+
+Before requesting a surface I check the metric height and weight in the
+review panel. Values are rounded for display only. The generator receives
+the unrounded conversions. The face stays in the browser and is excluded
+from the STL. Once a surface is available, the triangle counts distinguish
+upper and lower detail. They do not verify anatomy, connectivity or printability.
 
 ## Generation service
 
@@ -84,7 +128,7 @@ A client VPN alone cannot establish connectivity for a deployed Drupal server.
 
 ### Retiring the standalone viewer
 
-I serve the viewer from the module. I verified that the six upper-airway
+I serve the viewer from the module. I verified that the six low-resolution upper-airway
 meshes and 24 face meshes match the supplied
 files byte for byte. The original script references the default age-70
 targets only. I excluded the 16 other age-70 meshes, 40 unused material
@@ -231,7 +275,7 @@ Use it only on an isolated local test database.
 
 With Playwright installed in a test environment, set `EPA_MODEL_URL` to a
 published Drupal Page containing the block and run `tests/respiratory.spec.cjs`.
-That keyboard/deformation/export test mocks only generation responses; it uses
+These keyboard, deformation and export tests simulate generation responses and a missing asset. They use
 real Drupal rendering, Three.js, and anatomical assets. Synthetic service meshes
 are test fixtures, never scientific fallbacks. Live service acceptance and
 manual assistive-technology testing remain separate from those fixture tests.

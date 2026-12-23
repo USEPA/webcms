@@ -1,8 +1,27 @@
+{% macro camera(editor) %}
+  <div class="lung-toolbar" role="group" aria-label="Camera controls">
+    {% for group, actions in {'Rotate': {'left': '←', 'right': '→', 'up': '↑', 'down': '↓'}, 'Zoom': {'in': '+', 'out': '−'}} %}
+      <div>
+        <span aria-hidden="true">{{ group }}</span>
+        {% for action, icon in actions %}
+          <button type="button" data-camera="{{ action }}" class="usa-button usa-button--outline usa-button--inverse" aria-label="{{ group }} {{ action }}" title="{{ group }} {{ action }}">{{ icon }}</button>
+        {% endfor %}
+      </div>
+    {% endfor %}
+    {% if editor %}
+      <button class="usa-button usa-button--unstyled" type="button" data-part="lung-ffd-reset">Reset view</button>
+    {% endif %}
+  </div>
+{% endmacro %}
+
 <div class="epa-respiratory">
   <noscript>
     <p>{{ 'This interactive model requires JavaScript and WebGL. Model instructions are available on the EPA Human Respiratory System Model website.'|t }}</p>
   </noscript>
-  <p role="status" data-part="lung-status">Loading respiratory model…</p>
+  <div class="lung-heading">
+    <h2 class="font-heading-xl margin-0">Human Respiratory System Model</h2>
+    <p role="status" data-part="lung-status">Loading respiratory model…</p>
+  </div>
 
   <div data-part="lung-alert" class="usa-alert usa-alert--error" role="alert" hidden>
     <div class="usa-alert__body">
@@ -18,63 +37,66 @@
   </div>
 
   <div data-part="lung-model-app" class="padding-y-2 padding-x-2">
-    <h2 class="font-heading-xl margin-top-0">Human Respiratory System Model</h2>
-    <p>Explore the airway from the nose to the lungs. Adjust the face, edit the upper airway, then generate a surface for download.</p>
+    <p class="lung-intro">Explore the head in 3D, shape the upper airway and generate a surface for download.</p>
     <div class="grid-row grid-gap-3">
-      <div class="desktop:grid-col-8">
+      <div class="desktop:grid-col-8 lung-stage">
         <div
           data-part="lung-viewer"
-          class="border-1px border-base-lighter"
+          tabindex="-1"
+          class="lung-viewport"
           role="img"
           aria-label="3D head and respiratory tract. Adjust the model using the following controls."
         ></div>
-        <div class="lung-camera" role="group" aria-label="Camera controls">
-          <button class="usa-button usa-button--outline" type="button" data-camera="left">Rotate left</button
-          ><button class="usa-button usa-button--outline" type="button" data-camera="right">
-            Rotate right</button
-          ><button class="usa-button usa-button--outline" type="button" data-camera="up">Rotate up</button
-          ><button class="usa-button usa-button--outline" type="button" data-camera="down">Rotate down</button
-          ><button class="usa-button usa-button--outline" type="button" data-camera="in">Zoom in</button
-          ><button class="usa-button usa-button--outline" type="button" data-camera="out">Zoom out</button>
-        </div>
+        {{ _self.camera(false) }}
 
-        <div class="grid-row grid-gap-2 flex-align-center margin-top-2">
-          <div class="tablet:grid-col-auto">
-            <button
-              data-part="lung-autorotate"
-              class="usa-button usa-button--outline margin-0"
-              type="button"
-              aria-pressed="false"
-            >
-              Autorotate
-            </button>
+        <details class="lung-options">
+          <summary>View controls and cutaway</summary>
+          <div class="lung-playback">
+            <div>
+              <button
+                data-part="lung-autorotate"
+                class="usa-button usa-button--outline margin-0"
+                type="button"
+                aria-pressed="false"
+              >
+                Autorotate
+              </button>
+            </div>
+            <div>
+              <button
+                data-part="lung-orbit"
+                class="usa-button usa-button--outline margin-0"
+                type="button"
+                aria-pressed="true"
+              >
+                Orbit
+              </button>
+            </div>
+            <div>
+              <label class="usa-label margin-top-0" data-for="lung-transparency"
+                >Transparency <span data-part="lung-transparency-value">0%</span></label
+              >
+              <input data-part="lung-transparency" class="usa-range" type="range" min="0" max="100" value="0" />
+            </div>
           </div>
-          <div class="tablet:grid-col-auto">
-            <button
-              data-part="lung-orbit"
-              class="usa-button usa-button--outline margin-0"
-              type="button"
-              aria-pressed="true"
-            >
-              Orbit Control
-            </button>
-          </div>
-          <div class="tablet:grid-col-fill">
-            <label class="usa-label margin-top-0" data-for="lung-transparency"
-              >Transparency <span data-part="lung-transparency-value">0</span></label
-            >
-            <input data-part="lung-transparency" class="usa-range" type="range" min="0" max="100" value="0" />
-          </div>
-        </div>
-        <div class="margin-top-2">
-          <button data-part="lung-reset-model" class="usa-button usa-button--outline margin-0" type="button">
-            Clear airway selection
-          </button>
-        </div>
+          <p class="usa-hint">Slice through the preview to see inside. The STL always includes the full airway surface.</p>
+          <label class="usa-label" data-for="lung-axis">Cut direction</label>
+          <select class="usa-select" data-part="lung-axis">
+            <option value="">Full view</option>
+            <option value="x">Side to side (X)</option>
+            <option value="y">Top to bottom (Y)</option>
+            <option value="z">Front to back (Z)</option>
+          </select>
+          <label class="usa-label" data-for="lung-depth">Cut depth <span data-part="lung-depth-value">50%</span></label>
+          <input class="usa-range" data-part="lung-depth" type="range" min="1" max="99" value="50" disabled />
+        </details>
+        <button data-part="lung-reset-model" class="usa-button usa-button--unstyled margin-top-2" type="button" hidden>
+          Clear airway selection
+        </button>
       </div>
 
       <div class="desktop:grid-col-4">
-        <div class="border-1px border-base-lighter padding-2">
+        <div class="lung-settings">
           <div
             class="border-bottom-1px border-base-lighter margin-bottom-2"
             role="tablist"
@@ -82,7 +104,7 @@
           >
             <button
               data-part="lung-tab-model"
-              class="usa-button usa-button--unstyled padding-x-1 padding-y-1 margin-right-1"
+              class="usa-button usa-button--unstyled"
               type="button"
               role="tab"
               aria-selected="true"
@@ -92,7 +114,7 @@
             </button>
             <button
               data-part="lung-tab-upper"
-              class="usa-button usa-button--unstyled padding-x-1 padding-y-1 margin-right-1"
+              class="usa-button usa-button--unstyled"
               type="button"
               role="tab"
               aria-selected="false"
@@ -102,7 +124,7 @@
             </button>
             <button
               data-part="lung-tab-lower"
-              class="usa-button usa-button--unstyled padding-x-1 padding-y-1"
+              class="usa-button usa-button--unstyled"
               type="button"
               role="tab"
               aria-selected="false"
@@ -127,7 +149,9 @@
             </select>
 
             <fieldset class="usa-fieldset margin-top-3">
-              <legend class="usa-legend font-heading-md">Race [%]</legend>
+              <legend class="usa-legend font-heading-md">Race (%)</legend>
+              <p class="usa-hint">Adjust the face preview. The four values can total up to 100%.</p>
+              <p data-part="lung-remaining" class="lung-remaining">100% available</p>
 
               <label class="usa-label" data-for="lung-african">African</label>
               <div class="grid-row grid-gap-1 flex-align-center">
@@ -269,17 +293,38 @@
             hidden
           >
             <div data-part="lung-upper-options">
-              <h3>Default Internal Upper Airways</h3>
-              <p>Nasal Cavity, Pharynx, Oral Cavity, Larynx, Upper Trachea</p>
+              <label class="usa-label margin-top-0" data-for="lung-resolution">Upper airway resolution</label>
+              <select class="usa-select" data-part="lung-resolution" data-aria-describedby="lung-resolution-help">
+                <option value="high" selected>High (8,618 triangles)</option>
+                <option value="low">Low (740 triangles)</option>
+              </select>
+              <p class="usa-hint" data-part="lung-resolution-help">Low is faster to edit. Each resolution keeps its own draft while this page is open.</p>
+              <h3>Original shape</h3>
+              <p>Inspect the six original parts together, from the nasal passages to the upper trachea.</p>
               <button data-part="lung-use-default-upper" class="usa-button" type="button">
-                Use Default Upper Airways
+                Use default upper airway
               </button>
-              <h3>Free-Form Deformation</h3>
-              <p>
-                FFD encloses one of the models within a cube and deforms the model by moving the control
-                points of the cube.
-              </p>
-              <button data-part="lung-use-ffd" class="usa-button" type="button">Use FFD Upper Airways</button>
+              <div data-part="lung-upper-review" hidden>
+                <p data-part="lung-upper-summary"></p>
+                <button data-part="lung-continue" class="usa-button" type="button">
+                  Continue to lower airway
+                </button>
+              </div>
+              <h3>Custom shape</h3>
+              <p>Choose one of six parts and move points on a grid to reshape it. This is called free-form deformation (FFD).</p>
+              <svg role="img" aria-label="Moving a grid point changes the shape inside the grid." width="210" height="80" viewBox="0 0 210 80" class="display-block margin-bottom-2">
+                <g fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M5 5H75V75H5Z M5 40H75 M40 5V75 M135 5H205V75H135Z M135 40L188 29L205 40 M170 5L188 29L170 75"/>
+                  <path d="M91 40H119 M110 31L119 40L110 49" stroke-width="3"/>
+                </g>
+                <g fill="#005ea2" fill-opacity=".15" stroke="#005ea2" stroke-width="2">
+                  <circle cx="40" cy="40" r="24"/>
+                  <path d="M146 40Q148 14 188 13Q207 17 196 42Q178 71 156 63Q146 59 146 40Z"/>
+                </g>
+                <g fill="#005ea2"><circle cx="40" cy="40" r="5"/><circle cx="188" cy="29" r="5"/></g>
+              </svg>
+              <button data-part="lung-use-ffd" class="usa-button usa-button--outline" type="button">Edit upper airway</button>
+              <button data-part="lung-back-model" class="usa-button usa-button--unstyled margin-top-2" type="button">Back to model options</button>
             </div>
           </div>
 
@@ -291,6 +336,9 @@
             hidden
           >
             <div data-part="lung-lower-options">
+              <button type="button" class="usa-button usa-button--unstyled margin-bottom-2" data-part="lung-back-upper">
+                Back to upper airway
+              </button>
               <fieldset class="usa-fieldset">
                 <legend class="usa-legend font-heading-md">Height</legend>
                 <div class="grid-row grid-gap-1 flex-align-center">
@@ -376,6 +424,8 @@
               <fieldset class="usa-fieldset margin-top-2">
                 <legend class="usa-legend font-heading-md">Selected model options</legend>
                 <dl class="usa-list--unstyled margin-0">
+                  <dt>Upper airway</dt>
+                  <dd data-part="lung-selected-upper">Choose an upper airway</dd>
                   <dt>Base model</dt>
                   <dd data-part="lung-selected-base">Male Closed Mouth</dd>
                   <dt>Race</dt>
@@ -403,14 +453,17 @@
             </div>
 
             <div data-part="lung-lower-results" hidden>
-              <h3>Save Surface Model</h3>
-              <p>Generate and download a stereolithography (STL) file with both airways.</p>
+              <h3 data-part="lung-review" tabindex="-1">Review your model</h3>
+              <p data-part="lung-measurements"></p>
+              <p>Only height and weight go to the lower airway generator. Face settings stay in this browser and affect the preview only.</p>
+              <p data-part="lung-contents"></p>
+              <p data-part="lung-mesh-summary" role="status"></p>
+              <p class="usa-hint">Triangle counts describe surface detail. They cannot establish anatomical accuracy or suitability for 3D printing.</p>
               <button data-part="lung-save-surface" class="usa-button width-full" type="button">
                 Download STL
               </button>
 
-              <h3>View surface model in Web browser</h3>
-              <p>This choice is suggested for users who have a high performance computer.</p>
+              <p>Preview both airways together before downloading.</p>
               <button data-part="lung-view-surface" class="usa-button width-full" type="button">
                 View in Web Browser
               </button>
@@ -420,7 +473,7 @@
                 class="usa-button usa-button--outline width-full margin-top-3"
                 type="button"
               >
-                Back
+                Back to height and weight
               </button>
             </div>
           </div>
@@ -430,34 +483,29 @@
   </div>
 
   <div data-part="lung-ffd-page" class="padding-y-2 padding-x-2" hidden>
+    <button data-part="lung-ffd-back" class="usa-button usa-button--outline margin-bottom-2" type="button">
+      Back to upper airway options
+    </button>
     <div class="border-1px border-base-lighter padding-2 lung-ffd-header">
-      <h2 class="margin-top-0">Internal upper airway</h2>
+      <h2 class="margin-top-0">Edit upper airway</h2>
       <p>
-        Control points: Press [Shift] to select multiple control points and adjust as desired, or select
-        points below and adjust their coordinates.
+        Choose a part, then select points in the list or hold Shift while clicking points in the viewer.
+        Enter new coordinates and choose Move points. Apply your changes to continue to height and weight.
       </p>
       <div class="grid-row grid-gap-3 flex-align-start">
-        <div class="desktop:grid-col-8 lung-ffd-viewer-column">
+        <div class="desktop:grid-col-8 lung-stage">
           <div
             data-part="lung-ffd-mrz"
             role="img"
             aria-label="Upper airway deformation viewer"
-            class="lung-ffd-viewer"
+            class="lung-ffd-viewer lung-viewport"
           ></div>
-          <div class="lung-camera" role="group" aria-label="Camera controls">
-            <button class="usa-button usa-button--outline" type="button" data-camera="left">
-              Rotate left</button
-            ><button class="usa-button usa-button--outline" type="button" data-camera="right">
-              Rotate right</button
-            ><button class="usa-button usa-button--outline" type="button" data-camera="up">Rotate up</button
-            ><button class="usa-button usa-button--outline" type="button" data-camera="down">
-              Rotate down</button
-            ><button class="usa-button usa-button--outline" type="button" data-camera="in">Zoom in</button
-            ><button class="usa-button usa-button--outline" type="button" data-camera="out">Zoom out</button>
-          </div>
+          {{ _self.camera(true) }}
+          <p class="usa-hint">View controls affect the display only. All six parts are included when you apply changes.</p>
         </div>
         <div class="desktop:grid-col-4 padding-2 lung-ffd-controls">
           <h2 class="font-heading-md margin-top-0">Deformation controls</h2>
+          <p data-part="lung-editor-resolution" class="usa-hint"></p>
           <label class="usa-label" data-for="lung-ffd-model">Upper airway model</label>
           <select data-part="lung-ffd-model" class="usa-select lung-ffd-control-width">
             <option>1 Left Nasal</option>
@@ -468,6 +516,14 @@
             <option>6 Trachea</option>
           </select>
           <div class="usa-checkbox">
+            <input class="usa-checkbox__input" data-part="lung-ffd-isolate" type="checkbox" />
+            <label class="usa-checkbox__label" data-for="lung-ffd-isolate">Show only the selected part</label>
+          </div>
+          <div class="usa-checkbox">
+            <input class="usa-checkbox__input" data-part="lung-ffd-wireframe" type="checkbox" checked />
+            <label class="usa-checkbox__label" data-for="lung-ffd-wireframe">Show triangle edges</label>
+          </div>
+          <div class="usa-checkbox">
             <input class="usa-checkbox__input" data-part="lung-ffd-face" type="checkbox" checked />
             <label class="usa-checkbox__label" data-for="lung-ffd-face">Show face</label>
           </div>
@@ -475,14 +531,14 @@
             <input class="usa-checkbox__input" data-part="lung-ffd-transform" type="checkbox" checked />
             <label class="usa-checkbox__label" data-for="lung-ffd-transform">Show transform controls</label>
           </div>
-          <label class="usa-label margin-top-2" data-for="lung-ffd-divisions">Divisions</label>
+          <label class="usa-label margin-top-2" data-for="lung-ffd-divisions">Grid divisions per side</label>
           <select data-part="lung-ffd-divisions" class="usa-select lung-ffd-control-width">
             <option>1</option>
             <option>2</option>
             <option>3</option>
             <option>4</option>
           </select>
-          <label class="usa-label margin-top-2" data-for="lung-ffd-transparency">Transparency</label>
+          <label class="usa-label margin-top-2" data-for="lung-ffd-transparency">Face transparency</label>
           <input
             data-part="lung-ffd-transparency"
             class="usa-range lung-ffd-control-width"
@@ -512,14 +568,16 @@
               Move points
             </button>
           </fieldset>
+          <div class="lung-camera">
+            <button type="button" class="usa-button usa-button--outline" data-part="lung-undo" disabled>Undo edit</button>
+            <button type="button" class="usa-button usa-button--outline" data-part="lung-redo" disabled>Redo edit</button>
+          </div>
+          <p class="usa-hint">Undo up to 20 moves on this part. Changing the part, grid or resolution starts a new edit history.</p>
           <button data-part="lung-ffd-accept" class="usa-button width-full margin-top-3" type="button">
-            Apply airway changes
+            Apply and continue to lower airway
           </button>
         </div>
       </div>
     </div>
-    <button data-part="lung-ffd-back" class="usa-button usa-button--outline margin-top-2" type="button">
-      Back to upper airway options
-    </button>
   </div>
 </div>

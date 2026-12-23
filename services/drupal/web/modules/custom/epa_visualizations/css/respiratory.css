@@ -39,3 +39,198 @@
     height: clamp(14rem, 36vh, 22rem);
   }
 }
+
+/* Avoid fading through low-contrast colors when editing becomes available. */
+.epa-respiratory .lung-ffd-controls .usa-button {
+  transition: none;
+}
+
+.epa-respiratory .lung-heading,
+.epa-respiratory .lung-toolbar,
+.epa-respiratory .lung-toolbar > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.epa-respiratory .lung-heading {
+  margin-inline: 1rem;
+  padding-top: 1rem;
+  border-top: 4px solid #005ea2;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.epa-respiratory .lung-heading [role="status"] {
+  margin: 0;
+  color: #005ea2;
+  font-weight: bold;
+  font-size: .94rem;
+}
+.epa-respiratory .lung-intro {
+  margin-block: 0 1.25rem;
+}
+.epa-respiratory .lung-stage {
+  align-self: flex-start;
+}
+.epa-respiratory .lung-stage .lung-viewport {
+  border-radius: .5rem .5rem 0 0;
+  background: radial-gradient(ellipse at 50% 45%, #244660, #101f34 75%);
+}
+.epa-respiratory .lung-toolbar {
+  padding: .625rem;
+  justify-content: center;
+  gap: .5rem 1.25rem;
+  background: #112f4e;
+  border-radius: 0 0 .5rem .5rem;
+  color: white;
+  font-weight: bold;
+}
+.epa-respiratory .lung-toolbar > div {
+  gap: .375rem;
+  justify-content: center;
+}
+.epa-respiratory .lung-toolbar span {
+  margin-right: .25rem;
+}
+.epa-respiratory .lung-toolbar .usa-button {
+  margin: 0;
+  color: white;
+  min-height: 2.75rem;
+}
+.epa-respiratory .lung-toolbar [data-camera] {
+  padding: 0;
+  width: 2.75rem;
+  font-size: 1.375rem;
+  box-shadow: inset 0 0 0 1px #97b6d0;
+}
+.epa-respiratory .lung-toolbar .usa-button:hover,
+.epa-respiratory .lung-playback [aria-pressed="true"] {
+  background: #005ea2;
+  color: white;
+}
+.epa-respiratory .lung-playback {
+  display: grid;
+  grid-template-columns: auto auto minmax(8rem, 1fr);
+  align-items: center;
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.epa-respiratory .lung-playback > div {
+  width: auto;
+}
+.epa-respiratory .lung-options {
+  margin-top: .75rem;
+  padding: .75rem 1rem;
+  background: #f0f0f0;
+  border-left: .25rem solid #0076d6;
+}
+.epa-respiratory .lung-stage summary {
+  color: #005ea2;
+  cursor: pointer;
+  font-weight: bold;
+}
+.epa-respiratory .lung-settings {
+  padding: 0 1rem 1.25rem;
+  border: 1px solid #c9c9c9;
+  border-radius: .5rem;
+}
+.epa-respiratory [role="tablist"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-inline: -1rem;
+}
+.epa-respiratory [role="tablist"] [role="tab"] {
+  margin: 0;
+  padding: .875rem .25rem;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-size: .94rem;
+  font-weight: bold;
+  line-height: 1.35;
+  border-radius: .4rem .4rem 0 0;
+  color: #005ea2;
+}
+.epa-respiratory [role="tablist"] [aria-selected="true"],
+.epa-respiratory [role="tablist"] [role="tab"]:hover {
+  background: #e7f6f8;
+  color: #1a4480;
+}
+.epa-respiratory [role="tabpanel"] {
+  max-width: none;
+}
+.epa-respiratory .lung-settings .usa-label {
+  margin-top: 1rem;
+}
+.epa-respiratory .lung-settings .usa-hint,
+.epa-respiratory .lung-remaining {
+  font-size: .94rem;
+  margin-block: .5rem;
+}
+.epa-respiratory .lung-remaining {
+  color: #005ea2;
+  font-weight: bold;
+}
+.epa-respiratory .lung-settings [type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+.epa-respiratory [data-part="lung-upper-options"] h3 {
+  padding-top: 1rem;
+  border-top: 1px solid #dfe1e2;
+  margin-block: 1.25rem .5rem;
+}
+.epa-respiratory [data-part="lung-upper-options"] button {
+  width: 100%;
+  margin: 0;
+}
+.epa-respiratory .lung-ffd-controls {
+  background: #f8f9fa;
+}
+.epa-respiratory .lung-ffd-controls .usa-checkbox {
+  background: transparent;
+}
+@media (min-width: 64rem) and (min-height: 48rem) {
+  .epa-respiratory .lung-ffd-header .lung-stage {
+    position: sticky;
+    top: 1rem;
+  }
+}
+@media (max-width: 40rem) {
+  .epa-respiratory .lung-playback {
+    grid-template-columns: 1fr 1fr;
+  }
+  .epa-respiratory .lung-playback > div:last-child {
+    grid-column: 1 / -1;
+  }
+  .epa-respiratory .lung-playback .usa-button {
+    width: 100%;
+    padding-inline: .5rem;
+  }
+  .epa-respiratory .lung-heading h2 {
+    font-size: 1.5rem;
+    line-height: 1.2;
+  }
+  .epa-respiratory .lung-toolbar {
+    gap: .5rem;
+    padding-inline: .25rem;
+  }
+  .epa-respiratory .lung-toolbar > div {
+    gap: .25rem;
+  }
+  .epa-respiratory .lung-toolbar [data-camera] {
+    width: 2.5rem;
+  }
+  .epa-respiratory .lung-toolbar span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .epa-respiratory .lung-settings {
+    margin-top: 1rem;
+  }
+}
+
+.epa-respiratory .usa-hint {
+  color: #454545;
+}
+.epa-respiratory .lung-settings [role="tab"]:focus-visible {
+  outline-offset: -3px;
+}

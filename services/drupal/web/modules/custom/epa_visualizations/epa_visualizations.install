@@ -14,13 +14,15 @@ function epa_visualizations_requirements($phase): array {
   }
 
   $available = TRUE;
-  for ($part = 1; $part <= 6; $part++) {
-    $file = __DIR__ . '/assets/mod_0' . $part . '.obj';
-    $available = $available && is_readable($file) && filesize($file) > 0;
+  foreach (['high/', ''] as $directory) {
+    for ($part = 1; $part <= 6; $part++) {
+      $file = __DIR__ . '/assets/' . $directory . 'mod_0' . $part . '.obj';
+      $available = $available && is_readable($file) && filesize($file) > 0;
+    }
   }
   return [
     'epa_visualizations_airway' => [
-      'title' => t('Respiratory model default upper airway'),
+      'title' => t('Respiratory model upper airway resolutions'),
       'value' => $available ? t('Present') : t('One or more upper-airway OBJ assets are missing or empty.'),
       'severity' => $available ? REQUIREMENT_OK : REQUIREMENT_ERROR,
     ],

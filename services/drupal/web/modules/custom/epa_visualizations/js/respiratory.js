@@ -33,6 +33,7 @@
       for: 'for',
       'aria-controls': 'aria-controls',
       'aria-labelledby': 'aria-labelledby',
+      'aria-describedby': 'aria-describedby',
     })) {
       root
         .querySelectorAll('[data-' + key + ']')
@@ -65,12 +66,12 @@
     let autorotateButton;
     let orbitButton;
     let transparencySlider;
-    let resetModelButton;
     let baseModelSelect;
     let heightUnitRadios;
     let weightUnitRadios;
     let useFfdButton;
     let useDefaultUpperButton;
+    let resetModelButton;
     let lowerResults;
     let lowerOptions;
     let tabs;
@@ -97,6 +98,8 @@
     let ffdCamera;
     let ffdControls;
     let ffdTransformControls;
+    const resolution = part('lung-resolution');
+    const drafts = new Map();
     let ffdModels = [];
     let ffdFaceModel;
     let ffdLatticeMesh;
@@ -229,13 +232,13 @@
     }
     function initializeViewer() {
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x111111);
 
       camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100000);
       camera.position.set(0, 0, 300);
 
       renderer = new THREE.WebGLRenderer({
         antialias: true,
+        alpha: true,
         preserveDrawingBuffer: false,
       });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -251,6 +254,25 @@
 
       resizeViewer();
       renderViewer();
+    }
+
+    // Clip only the renderer. The exporter reads the complete mesh.
+    function updateCutaway() {
+      const axis = part('lung-axis').value;
+      const depth = part('lung-depth');
+      depth.disabled = !axis;
+      part('lung-depth-value').textContent = depth.value + '%';
+      depth.setAttribute('aria-valuetext', depth.value + ' percent');
+      renderer.clippingPlanes = [];
+      if (!axis) return;
+      const bounds = new THREE.Box3().setFromObject(previewCamera ? defaultUpperAirwayGroup : scene, true);
+      if (bounds.isEmpty()) return;
+      const offset = THREE.MathUtils.lerp(
+        bounds.max[axis], bounds.min[axis], depth.valueAsNumber / 100,
+      );
+      const normal = new THREE.Vector3();
+      normal[axis] = -1;
+      renderer.clippingPlanes = [new THREE.Plane(normal, offset)];
     }
 
     function loadObject(url) {
@@ -334,33 +356,40 @@
       const group = new THREE.Group();
       for (const model of ffdModels) {
         const copy = model.clone();
-        copy.traverse((node) => {
-          if (node.isMesh) {
-            node.geometry = node.geometry.clone();
-            node.material = node.material.clone();
-          }
-        });
+        copy.visible = true;
+        copy.geometry = model.geometry.clone();
+        copy.material = model.material.clone();
+        copy.material.wireframe = false;
         group.add(copy);
       }
       disposeDefaultUpperAirways();
       disposeMainFfdAirways();
+      group.userData.resolution = resolution.value;
       mainFfdAirwayGroup = group;
       scene.add(group);
       positionMainFfdAirways();
       closeFfdUpperAirways();
+      confirmUpperAirway();
       goLower();
     }
-    async function loadDefaultUpperAirways() {
-      const objects = await Promise.all(
+    async function loadUpperModels(detail) {
+      const directory = detail === 'high' ? 'high/' : '';
+      const models = await Promise.all(
         Array.from({ length: 6 }, (_, index) =>
-          loadObject(`${basepath}mod_0${index + 1}.obj`),
+          loadObject(`${basepath}${directory}mod_0${index + 1}.obj`),
         ),
       );
+      // Reject incomplete OBJ files even when they end on a valid face.
+      const counts = detail === 'high'
+        ? [915, 915, 782, 4686, 1056, 264]
+        : [152, 152, 104, 144, 140, 48];
+      return models.map((model, index) => prepareUpperAirway(model, counts[index]));
+    }
+
+    function useDefaultUpperAirways(models) {
       const group = new THREE.Group();
-      objects.forEach((object) => {
-        prepareUpperAirway(object);
-        group.add(object);
-      });
+      group.userData.resolution = resolution.value;
+      group.add(...models);
       disposeMainFfdAirways();
       disposeDefaultUpperAirways();
       group.name = 'Default upper airways';
@@ -452,6 +481,7 @@
       defaultFaceMesh.geometry.getAttribute('position').needsUpdate = true;
       defaultFaceMesh.geometry.computeVertexNormals();
       defaultFaceMesh.geometry.getAttribute('normal').needsUpdate = true;
+      if (part('lung-axis').value) updateCutaway();
     }
 
     async function loadDefaultModel() {
@@ -555,6 +585,7 @@
         fitCameraToObject(defaultModelGroup);
         positionMainFfdAirways();
         positionDefaultUpperAirways();
+        updateCutaway();
         applyCurrentMorphValues();
         useFfdButton.disabled = false;
         setStatus(`${config.label} ready.`);
@@ -592,16 +623,59 @@
       modelMesh.material.dispose();
       modelMesh = null;
     }
-    function goLower() {
+    function confirmUpperAirway() {
+      resetModelButton.hidden = false;
+      updateCutaway();
       showLowerAirwayResults(false);
+      const upper = mainFfdAirwayGroup || defaultUpperAirwayGroup;
+      const detail = upper.userData.resolution === 'high' ? 'High' : 'Low';
+      const source = mainFfdAirwayGroup ? 'editor' : 'default model';
+      part('lung-selected-upper').textContent = detail + ' resolution, ' + source;
+      setStatus(detail + '-resolution upper airway selected.');
+    }
+    function goLower() {
       part('lung-tab-lower').click();
       part('lung-height').focus();
-      setStatus('Upper airway selected.');
     }
+
+    // Inspect the original airway without the head obscuring it. Restore the
+    // user's camera when leaving the tab, without changing the export mesh.
+    let previewCamera;
+    function showUpperPreview(show) {
+      if (show === Boolean(previewCamera)) return;
+      if (defaultModelGroup) defaultModelGroup.visible = !show;
+      if (modelMesh) modelMesh.visible = !show;
+      part('lung-upper-review').hidden = !show;
+      useDefaultUpperButton.hidden = show;
+      if (show) {
+        previewCamera = { position: camera.position.clone(), target: controls.target.clone() };
+        const box = new THREE.Box3().setFromObject(defaultUpperAirwayGroup, true);
+        box.getCenter(controls.target);
+        const radius = box.getSize(new THREE.Vector3()).length() / 2;
+        const distance = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2));
+        camera.position.copy(controls.target);
+        camera.position.x += distance / Math.min(1, camera.aspect);
+        part('lung-upper-summary').textContent =
+          part('lung-selected-upper').textContent + '. Rotate or zoom to inspect all six parts.';
+      } else {
+        camera.position.copy(previewCamera.position);
+        controls.target.copy(previewCamera.target);
+        previewCamera = null;
+      }
+      controls.update();
+      updateCutaway();
+    }
+
     function resetGeneratedModel() {
+      showUpperPreview(false);
+      resetModelButton.hidden = true;
       clearLower();
       disposeDefaultUpperAirways();
       disposeMainFfdAirways();
+      part('lung-selected-upper').textContent = 'Choose an upper airway';
+      part('lung-axis').value = '';
+      part('lung-depth').value = '50';
+      updateCutaway();
       setAutorotation(false);
       setOrbitControls(true);
       transparencySlider.value = '0';
@@ -611,8 +685,7 @@
       baseModelSelect.focus();
       setStatus('Choose an upper airway to generate a new surface.');
     }
-    async function finish(download) {
-      if (running) return;
+    function reviewDimensions() {
       const upper = mainFfdAirwayGroup || defaultUpperAirwayGroup;
       if (!upper) {
         part('lung-tab-upper').click();
@@ -638,7 +711,14 @@
         part(badHeight ? 'lung-height' : 'lung-weight').focus();
         return;
       }
+      return { height, weight };
+    }
+
+    async function finish(download) {
+      if (running || !reviewDimensions()) return;
+      const upper = mainFfdAirwayGroup || defaultUpperAirwayGroup;
       running = true;
+      let focusTarget = part(download ? 'lung-save-surface' : 'lung-view-surface');
       const app = part('lung-model-app');
       app.inert = true;
       setProgressVisible(true);
@@ -656,9 +736,16 @@
         lower.position.set(0, 0, 0);
         surface.add(snapshot, lower);
         surface.updateMatrixWorld(true);
+        let triangles = 0;
         surface.traverse((node) => {
-          if (node.isMesh) validateGeometry(node.geometry);
+          if (!node.isMesh) return;
+          validateGeometry(node.geometry);
+          triangles += node.geometry.getAttribute('position').count / 3;
         });
+        const lowerCount = lower.geometry.getAttribute('position').count / 3;
+        const count = (value) => value.toLocaleString('en-US');
+        part('lung-mesh-summary').textContent =
+          `Surface triangles: ${count(triangles)} total (${count(triangles - lowerCount)} upper, ${count(lowerCount)} lower).`;
         if (download) {
           const data = new STLExporter().parse(surface, { binary: true });
           const link = document.createElement('a');
@@ -672,6 +759,7 @@
         } else {
           modelMesh.position.copy(upper.position);
           scene.add(modelMesh);
+          updateCutaway();
           const box = new THREE.Box3().setFromObject(surface);
           controls.target
             .copy(box.getCenter(new THREE.Vector3()))
@@ -679,6 +767,7 @@
           camera.position.copy(controls.target);
           camera.position.z += box.getSize(new THREE.Vector3()).length() * 1.5;
           controls.update();
+          focusTarget = viewerElement;
           setStatus(
             'Surface ready. Use the camera controls to inspect the model.',
           );
@@ -692,29 +781,23 @@
         app.inert = false;
         running = false;
         setProgressVisible(false);
-        part(download ? 'lung-save-surface' : 'lung-view-surface').focus();
+        focusTarget.focus();
       }
     }
     function setAutorotation(enabled) {
       isAutorotating = enabled;
       autorotateButton.setAttribute('aria-pressed', String(enabled));
-      autorotateButton.textContent = enabled
-        ? 'Stop autorotation'
-        : 'Start autorotation';
     }
 
     function setOrbitControls(enabled) {
       isOrbitEnabled = enabled;
       controls.enabled = enabled;
       orbitButton.setAttribute('aria-pressed', String(enabled));
-      orbitButton.textContent = enabled
-        ? 'Disable orbit controls'
-        : 'Enable orbit controls';
     }
 
     function setTransparency(value) {
       const transparencyValue = part('lung-transparency-value');
-      if (transparencyValue) transparencyValue.textContent = String(value);
+      if (transparencyValue) transparencyValue.textContent = value + '%';
       const opacity = 1 - Number(value) / 100;
       [modelMesh, defaultFaceMesh].forEach((mesh) => {
         if (!mesh?.material) return;
@@ -807,6 +890,7 @@
         part('lung-panel-lower'),
       ];
       const selectTab = (selectedIndex) => {
+        if (selectedIndex !== 1) showUpperPreview(false);
         tabs.forEach((tab, tabIndex) => {
           const selected = selectedIndex === tabIndex;
           tab?.setAttribute('aria-selected', String(selected));
@@ -843,22 +927,52 @@
       );
     }
 
-    async function openFfdUpperAirways() {
+    async function chooseUpperAirway(edit) {
+      const detail = resolution.value;
       const app = part('lung-model-app');
-      const ffdPage = part('lung-ffd-page');
-      if (app) app.hidden = true;
-      if (ffdPage) ffdPage.hidden = false;
-      part('lung-ffd-model').focus();
-      part('lung-ffd-accept').disabled = true;
+      app.inert = true;
+      setStatus('Loading ' + detail + '-resolution upper airway…');
       try {
-        await initializeFfdViewer();
+        const models = (edit && drafts.get(detail)) || await loadUpperModels(detail);
+        if (lifetime.signal.aborted) return;
+        app.inert = false;
+        if (!edit) {
+          useDefaultUpperAirways(models);
+          confirmUpperAirway();
+          showUpperPreview(true);
+          part('lung-continue').focus();
+          return;
+        }
+
+        showUpperPreview(false);
+        drafts.set(detail, models);
+        app.hidden = true;
+        part('lung-ffd-page').hidden = false;
+        initializeFfdViewer();
+        resizeFfdViewer();
+        if (ffdModels !== models) {
+          ffdScene.remove(...ffdModels);
+          ffdModels = models;
+          ffdScene.add(...models);
+          await updateFfdLattice();
+        }
+        if (part('lung-ffd-page').hidden || lifetime.signal.aborted) return;
+        refreshEditorFace();
+        updateEditorView();
+        fitFfdCamera();
+        part('lung-ffd-back').focus();
+        setStatus('Editor ready. Select points to move.');
       } catch {
+        app.hidden = false;
+        part('lung-ffd-page').hidden = true;
+        app.inert = false;
+        resolution.focus();
         setStatus(
-          'Unable to open the editor. Reload the page to try again.',
+          'Unable to load this upper airway. Retry or choose another resolution.',
           'error',
         );
       } finally {
-        part('lung-ffd-accept').disabled = !ffdViewerInitialized;
+        app.inert = false;
       }
     }
 
@@ -893,15 +1007,16 @@
     }
 
     function fitFfdCamera() {
-      const group = new THREE.Group();
-      if (ffdFaceModel) group.add(ffdFaceModel.clone());
-      ffdModels.forEach((model) => group.add(model.clone()));
-      group.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(group);
+      const box = new THREE.Box3();
+      for (const mesh of [ffdFaceModel, ...ffdModels]) {
+        if (mesh?.visible) box.expandByObject(mesh, true);
+      }
+      if (box.isEmpty()) return;
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
       const radius = Math.max(size.length() / 2, 1);
-      ffdCamera.position.set(center.x + radius * 2.2, center.y, center.z);
+      const distance = radius / Math.sin(THREE.MathUtils.degToRad(ffdCamera.fov / 2));
+      ffdCamera.position.set(center.x + distance / Math.min(1, ffdCamera.aspect), center.y, center.z);
       ffdCamera.near = Math.max(radius / 1000, 0.01);
       ffdCamera.far = Math.max(radius * 10, 1000);
       ffdCamera.updateProjectionMatrix();
@@ -921,29 +1036,16 @@
       ffdTransformControls.attach(target);
     }
 
-    function getFfdMeshes() {
-      const meshes = [];
-      ffdModels.forEach((model) =>
-        model.traverse((node) => {
-          if (node.isMesh) meshes.push(node);
-        }),
-      );
-      return meshes;
-    }
-
-    function setFfdFaceVisible(visible) {
-      if (ffdFaceModel) ffdFaceModel.visible = visible;
-    }
-
-    function setFfdWireframe(enabled) {
-      getFfdMeshes().forEach((mesh) => {
-        const materials = Array.isArray(mesh.material)
-          ? mesh.material
-          : [mesh.material];
-        materials.forEach((material) => {
-          material.wireframe = enabled;
-          material.needsUpdate = true;
-        });
+    function updateEditorView() {
+      const isolated = part('lung-ffd-isolate').checked;
+      const wireframe = part('lung-ffd-wireframe').checked;
+      const face = part('lung-ffd-face');
+      face.disabled = isolated;
+      part('lung-ffd-transparency').disabled = isolated || !face.checked;
+      if (ffdFaceModel) ffdFaceModel.visible = !isolated && face.checked;
+      ffdModels.forEach((model, index) => {
+        model.visible = !isolated || index === ffdSelectedModel - 1;
+        model.material.wireframe = wireframe;
       });
     }
 
@@ -965,7 +1067,76 @@
       });
     }
 
+    // Restore the actual vertices, including the original undeformed positions.
+    // Recalculating from rounded control points can change an exported surface.
+    const edits = [];
+    let editIndex = -1;
+
+    function updateHistoryButtons() {
+      part('lung-undo').disabled = editIndex <= 0;
+      part('lung-redo').disabled = editIndex >= edits.length - 1;
+    }
+
+    function updatePointLabels() {
+      const options = part('lung-points').options;
+      const position = new THREE.Vector3();
+      ffdControlPoints.forEach((point, index) => {
+        const coordinates = point.getWorldPosition(position).toArray()
+          .map((value) => value.toFixed(1)).join(', ');
+        options[index].text = 'Point ' + (index + 1) + ' (' + coordinates + ')';
+      });
+    }
+
+    function recordEdit() {
+      const model = ffdModels[ffdSelectedModel - 1];
+      if (!model || !ffdLatticeMesh || !part('lung-points').options.length) return;
+      ffdLatticeMesh.updateMatrix();
+      edits.splice(editIndex + 1);
+      edits.push({
+        transform: ffdLatticeMesh.matrix.clone(),
+        lattice: ffdLatticeGeometry.attributes.position.array.slice(),
+        vertices: model.geometry.attributes.position.array.slice(),
+      });
+      if (edits.length > 21) edits.shift();
+      editIndex = edits.length - 1;
+      updatePointLabels();
+      updateHistoryButtons();
+    }
+
+    function restoreEdit(step) {
+      const edit = edits[editIndex + step];
+      if (!edit || ffdTransformControls.dragging) return;
+      editIndex += step;
+      const selected = [...ffdSelectedControlPoints];
+      clearFfdControlPointSelection();
+      edit.transform.decompose(
+        ffdLatticeMesh.position, ffdLatticeMesh.quaternion, ffdLatticeMesh.scale,
+      );
+      const model = ffdModels[ffdSelectedModel - 1];
+      for (const [geometry, positions] of [
+        [ffdLatticeGeometry, edit.lattice],
+        [model.geometry, edit.vertices],
+      ]) {
+        geometry.attributes.position.array.set(positions);
+        geometry.attributes.position.needsUpdate = true;
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        geometry.computeBoundingBox();
+      }
+      syncFfdControlPointsFromLattice();
+      if (selected.length) setFfdControlPointSelection(selected);
+      else attachFfdTransformControls();
+      updatePointLabels();
+      updateHistoryButtons();
+      const button = part(step < 0 ? 'lung-undo' : 'lung-redo');
+      if (button.disabled) part(step < 0 ? 'lung-redo' : 'lung-undo').focus();
+      setStatus(step < 0 ? 'Airway edit undone.' : 'Airway edit restored.');
+    }
+
     async function updateFfdLattice() {
+      edits.length = 0;
+      editIndex = -1;
+      updateHistoryButtons();
       part('lung-ffd-accept').disabled = true;
       part('lung-move').disabled = true;
       const buildId = ++ffdLatticeBuildId;
@@ -986,6 +1157,10 @@
       const selectedModel = ffdModels[ffdSelectedModel - 1];
       if (!selectedModel) return;
 
+      const count = selectedModel.geometry.attributes.position.count / 3;
+      part('lung-editor-resolution').textContent =
+        (resolution.value === 'high' ? 'High' : 'Low') + ' resolution · ' +
+        count.toLocaleString('en-US') + ' triangles in this part';
       const box = new THREE.Box3().setFromObject(selectedModel);
       const divisions = Math.max(
         1,
@@ -1026,23 +1201,11 @@
       if (buildId !== ffdLatticeBuildId) return;
       attachFfdTransformControls();
       part('lung-points').replaceChildren(
-        ...ffdControlPoints.map(
-          (point, index) =>
-            new Option(
-              'Point ' +
-                (index + 1) +
-                ' (' +
-                point.position
-                  .toArray()
-                  .map((v) => v.toFixed(1))
-                  .join(', ') +
-                ')',
-              index,
-            ),
-        ),
+        ...ffdControlPoints.map((point, index) => new Option('', index)),
       );
       part('lung-ffd-accept').disabled = false;
       part('lung-move').disabled = false;
+      recordEdit();
       setStatus('Control points ready. Select one or more points to move.');
     }
 
@@ -1109,9 +1272,7 @@
       return weight / Math.max(vertex.distanceTo(boundaryVertex), 1e-8);
     }
 
-    async function prepareFfdDeformation(model, center, size, buildId) {
-      const mesh = findMesh(model);
-      if (!mesh) return;
+    async function prepareFfdDeformation(mesh, center, size, buildId) {
       mesh.updateWorldMatrix(true, false);
       const trianglesByVertex = getFfdTriangles(ffdLatticeGeometry);
       const latticeVertices = [];
@@ -1182,9 +1343,7 @@
           );
         data.mesh.geometry.getAttribute('position').needsUpdate = true;
       });
-      const mesh =
-        ffdModels[ffdSelectedModel - 1] &&
-        findMesh(ffdModels[ffdSelectedModel - 1]);
+      const mesh = ffdModels[ffdSelectedModel - 1];
       if (mesh) {
         mesh.geometry.computeVertexNormals();
         const normalAttribute = mesh.geometry.getAttribute('normal');
@@ -1306,69 +1465,46 @@
         new THREE.MeshNormalMaterial({ side: THREE.DoubleSide }),
       );
       ffdScene.add(ffdFaceModel);
-      setFfdFaceVisible(part('lung-ffd-face').checked);
       setFfdTransparency(part('lung-ffd-transparency').value);
     }
 
-    async function loadFfdModels() {
-      refreshEditorFace();
-      const loadedModels = await Promise.all(
-        Array.from(
-          { length: 6 },
-          (_, index) =>
-            new Promise((resolve, reject) => {
-              new OBJLoader().load(
-                `${basepath}mod_0${index + 1}.obj`,
-                (object) => resolve(object),
-                undefined,
-                reject,
-              );
-            }),
-        ),
-      );
-
-      loadedModels.forEach((object, index) => {
-        prepareUpperAirway(object);
-        object.name = `Upper airway ${index + 1}`;
-        ffdScene.add(object);
-        ffdModels.push(object);
-      });
-      attachFfdTransformControls();
-      fitFfdCamera();
-      await updateFfdLattice();
-      setFfdWireframe(true);
-    }
-
-    function prepareUpperAirway(object) {
+    function prepareUpperAirway(object, triangleCount) {
+      // The high-resolution mouth and trachea contain several OBJ groups.
+      // Keep every triangle in file order in one editable mesh per part.
+      const coordinates = new Float32Array(triangleCount * 9);
+      let offset = 0;
       object.traverse((node) => {
         if (!node.isMesh) return;
-        validateGeometry(node.geometry);
-        node.material.dispose();
-        node.material = new THREE.MeshNormalMaterial({
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.5,
-        });
-        node.geometry.computeVertexNormals();
-        // Preserve the coordinate transform supplied by the respiratory app.
-        node.position.set(0, -70, 0);
-        node.rotation.set(-Math.PI / 12, 0, 0);
+        const positions = node.geometry.attributes.position.array;
+        coordinates.set(positions, offset);
+        offset += positions.length;
+        node.geometry.dispose();
+        for (const material of [].concat(node.material)) material.dispose();
       });
+      if (offset !== coordinates.length) throw new Error('Incomplete airway part.');
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(coordinates, 3));
+      validateGeometry(geometry);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshNormalMaterial({
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.5,
+      }));
+      // Preserve the coordinate transform supplied by the respiratory app.
+      mesh.position.set(0, -70, 0);
+      mesh.rotation.set(-Math.PI / 12, 0, 0);
+      return mesh;
     }
 
-    async function initializeFfdViewer() {
-      if (ffdViewerInitialized) {
-        refreshEditorFace();
-        resizeFfdViewer();
-        return;
-      }
+    function initializeFfdViewer() {
+      if (ffdViewerInitialized) return;
       const viewer = part('lung-ffd-mrz');
       if (!viewer) return;
 
       ffdScene = new THREE.Scene();
-      ffdScene.background = new THREE.Color(0x111111);
       ffdCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 100000);
-      ffdRenderer = new THREE.WebGLRenderer({ antialias: true });
+      ffdRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       ffdRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       viewer.replaceChildren(ffdRenderer.domElement);
       ffdControls = new OrbitControls(ffdCamera, ffdRenderer.domElement);
@@ -1381,6 +1517,7 @@
       ffdTransformControls.setSize(0.9);
       ffdTransformControls.addEventListener('dragging-changed', (event) => {
         ffdControls.enabled = !event.value;
+        if (!event.value && editIndex >= 0) recordEdit();
       });
       ffdTransformControls.addEventListener('objectChange', () => {
         if (ffdSelectedControlPoints.length) {
@@ -1407,14 +1544,8 @@
         observer.observe(viewer);
       }
 
-      try {
-        await loadFfdModels();
-        ffdViewerInitialized = true;
-        renderFfdViewer();
-      } catch (error) {
-        console.error('FFD upper-airway models could not be loaded:', error);
-        viewer.textContent = 'Unable to load upper-airway models.';
-      }
+      ffdViewerInitialized = true;
+      renderFfdViewer();
     }
 
     function initializeFfdPanel() {
@@ -1422,11 +1553,16 @@
       acceptButton?.addEventListener('click', acceptFfdUpperAirways);
       part('lung-ffd-model')?.addEventListener('change', (event) => {
         ffdSelectedModel = Number(event.target.selectedIndex) + 1;
-        attachFfdTransformControls();
+        updateEditorView();
+        if (part('lung-ffd-isolate').checked) fitFfdCamera();
         updateFfdLattice();
       });
-      part('lung-ffd-face')?.addEventListener('change', (event) => {
-        setFfdFaceVisible(event.target.checked);
+      part('lung-ffd-face').addEventListener('change', updateEditorView);
+      part('lung-ffd-wireframe').addEventListener('change', updateEditorView);
+      part('lung-ffd-reset').addEventListener('click', fitFfdCamera);
+      part('lung-ffd-isolate').addEventListener('change', () => {
+        updateEditorView();
+        fitFfdCamera();
       });
       part('lung-ffd-transform')?.addEventListener('change', (event) => {
         if (!ffdTransformControls) return;
@@ -1455,30 +1591,24 @@
         return { id, slider, numberInput };
       });
       function updateRaceLimits() {
-        raceControls.forEach((control, index) => {
-          if (!control.slider || !control.numberInput) return;
-          const otherTotal = raceControls.reduce(
-            (total, otherControl, otherIndex) => {
-              if (otherIndex === index || !otherControl.slider) return total;
-              return (
-                total + Math.max(0, Number(otherControl.slider.value) || 0)
-              );
-            },
-            0,
-          );
-          const maximum = Math.max(0, 100 - otherTotal);
-          control.slider.max = String(maximum);
-        });
+        const total = raceControls.reduce(
+          (sum, control) => sum + Number(control.slider.value), 0,
+        );
+        const remaining = Math.max(0, 100 - total);
+        part('lung-remaining').textContent = remaining + '% available';
+        for (const { slider, numberInput } of raceControls) {
+          const max = String(remaining + Number(slider.value));
+          slider.max = max;
+          numberInput.max = max;
+          slider.setAttribute('aria-valuetext', slider.value + ' percent');
+        }
       }
 
       raceControls.forEach((control, index) => {
         if (!control.slider || !control.numberInput) return;
         const updateRaceValue = (value) => {
           const maximum = Number(control.slider.max);
-          const numericValue = Math.max(
-            0,
-            Math.min(maximum, Number(value) || 0),
-          );
+          const numericValue = Math.max(0, Math.min(maximum, Math.round(Number(value) || 0)));
           control.slider.value = String(numericValue);
           control.numberInput.value = String(numericValue);
           setDefaultMorphValue(
@@ -1568,10 +1698,18 @@
       OBJLoader = objModule.OBJLoader;
 
       part('lung-accept').addEventListener('click', () => {
-        for (const id of ['lung-height', 'lung-weight'])
-          if (!part(id).reportValidity()) return;
+        const dimensions = reviewDimensions();
+        if (!dimensions) return;
+        const { height, weight } = dimensions;
+        part('lung-measurements').textContent =
+          'Generator inputs (rounded): ' + height.toFixed(4) + ' m and ' +
+          weight.toFixed(4) + ' kg.';
+        part('lung-contents').textContent =
+          'STL contents: upper airway (' + part('lung-selected-upper').textContent +
+          ') and generated lower airway. The face is excluded.';
+        part('lung-mesh-summary').textContent = '';
         showLowerAirwayResults(true);
-        saveSurfaceButton.focus();
+        part('lung-review').focus();
       });
       lowerResultsBack.addEventListener('click', () => {
         showLowerAirwayResults(false);
@@ -1589,25 +1727,27 @@
         setTransparency(event.target.value),
       );
       resetModelButton.addEventListener('click', resetGeneratedModel);
-      useDefaultUpperButton.addEventListener('click', async () => {
-        if (useDefaultUpperButton.disabled) return;
-        useDefaultUpperButton.disabled = true;
-        const originalText = useDefaultUpperButton.textContent;
-        useDefaultUpperButton.textContent = 'Loading...';
-        try {
-          await loadDefaultUpperAirways();
-          goLower();
-        } catch (error) {
-          setStatus(
-            'The default airway is unavailable. Choose the editable airway or try again later.',
-            'error',
-          );
-        } finally {
-          useDefaultUpperButton.disabled = false;
-          useDefaultUpperButton.textContent = originalText;
+      part('lung-back-model').addEventListener('click', () => {
+        part('lung-tab-model').click();
+        baseModelSelect.focus();
+      });
+      part('lung-back-upper').addEventListener('click', () => {
+        part('lung-tab-upper').click();
+        if (defaultUpperAirwayGroup) {
+          resolution.value = defaultUpperAirwayGroup.userData.resolution;
+          showUpperPreview(true);
+          part('lung-continue').focus();
+        } else if (mainFfdAirwayGroup) {
+          resolution.value = mainFfdAirwayGroup.userData.resolution;
+          useFfdButton.focus();
+        } else {
+          resolution.focus();
         }
       });
-      useFfdButton.addEventListener('click', openFfdUpperAirways);
+      part('lung-continue').addEventListener('click', goLower);
+      resolution.addEventListener('change', () => showUpperPreview(false));
+      useDefaultUpperButton.addEventListener('click', () => chooseUpperAirway(false));
+      useFfdButton.addEventListener('click', () => chooseUpperAirway(true));
       ffdBackButton.addEventListener('click', closeFfdUpperAirways);
       initializeFfdPanel();
       baseModelSelect.addEventListener('change', () => {
@@ -1620,6 +1760,16 @@
       initializeMorphControls();
       updateSelectedModelOptions();
       initializeViewer();
+      part('lung-axis').addEventListener('change', updateCutaway);
+      part('lung-depth').addEventListener('input', updateCutaway);
+      for (const input of lowerOptions.querySelectorAll('input')) {
+        input.addEventListener('input', () => {
+          if (modelMesh) {
+            clearLower();
+            updateCutaway();
+          }
+        });
+      }
       observer.observe(viewerElement);
       const points = part('lung-points');
       points.addEventListener('change', () => {
@@ -1630,6 +1780,8 @@
           ),
         );
       });
+      part('lung-undo').addEventListener('click', () => restoreEdit(-1));
+      part('lung-redo').addEventListener('click', () => restoreEdit(1));
       part('lung-move').addEventListener('click', () => {
         if (!ffdSelectionGroup) {
           points.focus();
@@ -1645,6 +1797,7 @@
         for (const axis of ['x', 'y', 'z'])
           ffdSelectionGroup.position[axis] = part('lung-' + axis).valueAsNumber;
         ffdTransformControls.dispatchEvent({ type: 'objectChange' });
+        recordEdit();
         setStatus('Moved selected points.');
       });
       root.querySelectorAll('[data-camera]').forEach((button) =>
@@ -1697,6 +1850,11 @@
       ++ffdLatticeBuildId;
       cancelAnimationFrame(animationFrame);
       cancelAnimationFrame(ffdAnimationFrame);
+      // Detached drafts still own GPU resources.
+      for (const models of drafts.values()) {
+        if (models !== ffdModels) ffdScene?.add(...models);
+      }
+      drafts.clear();
       for (const group of [scene, ffdScene]) {
         group?.traverse((node) => {
           node.geometry?.dispose();
