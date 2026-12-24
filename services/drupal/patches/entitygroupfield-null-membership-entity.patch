@@ -1,0 +1,14 @@
+diff --git a/src/Plugin/Field/FieldWidget/EntityGroupFieldWidgetBase.php b/src/Plugin/Field/FieldWidget/EntityGroupFieldWidgetBase.php
+index d3fc8e0..d045431 100644
+--- a/src/Plugin/Field/FieldWidget/EntityGroupFieldWidgetBase.php
++++ b/src/Plugin/Field/FieldWidget/EntityGroupFieldWidgetBase.php
+@@ -303,7 +303,8 @@ abstract class EntityGroupFieldWidgetBase extends WidgetBase implements Containe
+         // In case of membership the value to compare is the entity
+         // instead owner.
+         if ($entity_plugin_id == 'group_membership') {
+-          $group_relationship_owner = $gcontent_entity->getEntity()->id();
++	  $target_entity = $gcontent_entity->getEntity() ?? $items->getEntity();
++          $group_relationship_owner = $target_entity ? $target_entity->id() : NULL;
+         }
+         if ($group_relationship_owner == $account->id()) {
+           $can_edit = $group->hasPermission("update own $entity_plugin_id relationship", $account);
