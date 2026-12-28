@@ -337,6 +337,25 @@ function epa_core_menu_local_tasks_alter(&$local_tasks, $route_name, RefinableCa
 }
 
 /**
+ * Copies the final Save action after all form alters have run.
+ *
+ * Group and Content Moderation add callbacks after the node form alter. Both
+ * buttons must run the same validation and submit handlers on this request.
+ */
+function epa_core_process_revision_save(array $form): array {
+  if (isset($form['actions']['submit'])) {
+    $submit = $form['actions']['submit'];
+    $submit['#group'] = 'revision_information';
+    $submit['#weight'] = 100;
+    $form['revision_information']['actions'] = [
+      '#type' => 'actions',
+      'submit' => $submit,
+    ];
+  }
+  return $form;
+}
+
+/**
  * Implements hook_form_BASE_FORM_ID_alter().
  *
  * - Used to auto generate descriptions and keywords for news releases.
@@ -347,16 +366,7 @@ function epa_core_menu_local_tasks_alter(&$local_tasks, $route_name, RefinableCa
  * @see \Drupal\epa_workflow\EPAPublished::process()
  */
 function epa_core_form_node_form_alter(&$form, FormStateInterface $form_state, $form_id) {
-  // Creates a copy of the Save button and places it promptly in the revision info section of the form.
-  if (isset($form['actions']['submit'])) {
-    $submit_copy = $form['actions']['submit'];
-    $submit_copy['#group'] = 'revision_information';
-    $submit_copy['#weight'] = 100;
-    $form['revision_information']['actions'] = [
-      '#type' => "actions",
-      'submit' => $submit_copy,
-    ];
-  }
+  $form['#process'][] = 'epa_core_process_revision_save';
 
   // Change the "Revision log message" label to say "Revision notes".
   $form['revision_log']['widget'][0]['value']['#title'] = t("Revision notes");
