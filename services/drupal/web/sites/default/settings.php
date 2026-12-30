@@ -823,7 +823,8 @@ if (getenv('WEBCMS_MODEL_LIBRARY') === '1') {
   $scanner_port = $scanner_port === FALSE ? 3310 : filter_var($scanner_port, FILTER_VALIDATE_INT, [
     'options' => ['min_range' => 1, 'max_range' => 65535],
   ]);
-  // Upload Guard rejects unchecked files when the scanner is unavailable.
+  // Scene imports request scans directly. Keep ordinary uploads independent.
+  $settings['upload_guard']['scan_scope'] = 'integrations';
   if (!$scanner_port || !filter_var($scanner_host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
     $config['clamav.settings']['enabled'] = FALSE;
   }
