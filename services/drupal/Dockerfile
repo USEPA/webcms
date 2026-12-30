@@ -220,10 +220,10 @@ RUN apk upgrade
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
 
 # Install bundled PHP extensions and system tools (no external PECL dependency; stable layer)
-# Note: gd is intentionally excluded — the drush container is CLI-only (drush updb, cim, cr)
-# and has no need for image processing. GD lives in the drupal/base target.
+# Drupal requires GD during Drush deployment and database update requirements checks.
 RUN set -ex \
   && install-php-extensions \
+    gd \
     opcache \
     pdo_mysql \
     zip \
@@ -290,3 +290,7 @@ ENV GIT_TAG=${GIT_TAG} GIT_COMMIT=${GIT_COMMIT}
 
 # Lower user
 USER www-data
+
+# Verify GD is loaded and usable by the same CLI user that runs Drush.
+RUN php --ri gd \
+  && php -r '$image = imagecreatetruecolor(1, 1); exit($image === false ? 1 : 0);'
