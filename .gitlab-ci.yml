@@ -9,7 +9,7 @@
 #   Leave unset to build and deploy both sites
 
 stages:
-  # Docker Image Builds (all branches) - Build first to enable testing
+  # Docker Image Builds (development/staging only) - Build first to enable testing
   - Build                             # Build application Docker images (drupal, nginx, drush)
 
   # Security Scanning (staging branch only - stage deployments)
@@ -19,12 +19,12 @@ stages:
   # Infrastructure Provisioning (staging branch only)
   - Infrastructure:Preprod:Init       # Initialize and validate Terraform backend and providers
   - Infrastructure:Preprod:Plan       # Generate Terraform execution plan
-  - Infrastructure:Preprod:Apply      # Apply infrastructure changes (manual approval required)
+  - Infrastructure:Preprod:Apply      # Apply preproduction infrastructure changes (currently automatic)
 
-  # Production Deployment (staging branch → WEBCMS_SITE: dev)
-  - Deploy:Dev:Init                   # Initialize and validate production deployment (English + Spanish parallel)
-  - Deploy:Dev:Plan                   # Plan production deployment (English + Spanish parallel)
-  - Deploy:Dev:Apply                  # Apply production deployment (English + Spanish parallel)
+  # Dev Deployment (development or optional staging branch → WEBCMS_SITE: dev)
+  - Deploy:Dev:Init                   # Initialize and validate dev deployment (English only)
+  - Deploy:Dev:Plan                   # Plan dev deployment (English only)
+  - Deploy:Dev:Apply                  # Apply dev deployment (English only)
 
   # Staging Deployment (staging branch → WEBCMS_SITE: stage)
   - Deploy:Stage:Init                 # Initialize and validate staging deployment (English + Spanish parallel)
@@ -36,7 +36,7 @@ stages:
 
   # Release Management (create artifacts after successful deployment)
   - Artifacts                         # Create deployment artifacts
-  - Release                           # Create GitLab releases
+  - Release                           # Approve candidate and SemVer manifest publication
 
 # Workflow Rules - Control when pipelines are created
 # Ensures pipelines run for mirror updates from GitHub
@@ -70,13 +70,15 @@ default:
 # pipelines. Creates unique image tags based on branch and commit for reproducible builds.
 variables:
   WEBCMS_IMAGE_TAG: $CI_COMMIT_REF_SLUG-$CI_COMMIT_SHA
+  # Opt in only after both GitLab projects have the release prerequisites configured.
+  RELEASES_ENABLED: "false"
   # Control dev deployment from staging branch
   # Set DEPLOY_TO_DEV=true when manually triggering pipeline to also deploy to dev site
   # By default, staging branch only deploys to stage
   DEPLOY_TO_DEV: "false"
   # Skip Docker image builds and reuse existing :development-latest images
-  # Set SKIP_BUILD=true to deploy code changes without rebuilding containers
-  # Useful for rapid iteration when only Drupal PHP/config files changed
+  # SKIP_BUILD=true reuses existing dev image contents, not newly edited PHP/config.
+  # Application files are baked into images and require rebuilding.
   SKIP_BUILD: "false"
 
 # Include GitLab's built-in security scanning templates for comprehensive security testing
@@ -86,22 +88,17 @@ include:
   - template: Jobs/Dependency-Scanning.gitlab-ci.yml  # Scan for vulnerable dependencies
   - template: Jobs/Secret-Detection.gitlab-ci.yml     # Detect exposed secrets in code
   - local: .gitlab/teams-notifications.yml            # Microsoft Teams webhook notifications
+  - local: .gitlab/release.yml                       # Approved staging artifacts -> SemVer manifest
 
 # Security Scanning Configuration
 # --------------------------------
-# The GitLab-provided security scanning templates (SAST, Dependency Scanning, Secret Detection)
-# define parent jobs (sast, dependency_scanning, secret_detection) that are "configuration-only"
-# — they have no script and exist solely to propagate settings to analyzer sub-jobs.
-#
-# IMPORTANT: Do NOT override `rules:` on these parent jobs. Doing so removes their built-in
-# `when: never` rule, causing GitLab to attempt to execute them as real jobs. This results in
-# the error: "(job) is used for configuration only, and its script should not be executed."
-# This has been the case since GitLab 13.4. See:
-# https://docs.gitlab.com/user/application_security/troubleshooting_application_security/
-#
-# Instead, override `rules:` on the specific analyzer sub-jobs to control when scanning runs.
-# We restrict security scanning to the staging branch only (stage deployments) to keep the
-# development branch pipeline fast.
+# Security templates are supplied by the installed GitLab server. Some expose
+# configuration-only parents (sast/dependency_scanning); use concrete analyzer
+# rules rather than making those parent jobs executable. secret_detection may be
+# an executable template job. Validate exact names/scripts in merged server CI lint.
+# Local Semgrep/Gemnasium and Prisma rules scope them to staging. Secret Detection
+# retains its included template rules. Release mode makes named scan jobs blocking.
+# See .gitlab/SECURITY_SCANNING_TROUBLESHOOTING.md.
 
 # Override stage assignment on parent config jobs (stage override is safe; rules override is not)
 sast:
@@ -122,19 +119,19 @@ secret_detection:
   #  - if: '$CI_COMMIT_BRANCH == "staging"'
   #  - when: never
 
-# Restrict actual analyzer sub-jobs to staging branch only
-# Development branch skips security scanning for faster iteration
-# Semgrep SAST runs on staging only — full scan including vendor/contrib/node_modules
-# because all third-party code enters our system here and production is not scanned.
-# Development branch intentionally skips SAST to keep iteration fast;
-# staging serves as the security gate before any code reaches production.
+# Local analyzer rules; do not infer file exclusions or findings policy from a job
+# name. Inspect the installed template and scanner reports during release sign-off.
 semgrep-sast:
   rules:
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging"'
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == "staging"'
     - when: never
 
 gemnasium-dependency_scanning:
   rules:
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging"'
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == "staging"'
     - when: never
 
@@ -324,14 +321,14 @@ gemnasium-dependency_scanning:
 # Executes operations like database updates (drush updb), config import (drush cim),
 # and cache clearing on the deployed Drupal environment.
 #
-# Uses Node.js 18 (current LTS) to run the ci/drush.js automation script which:
+# Uses the existing Node.js 18 image (EOL; runtime upgrade is separate work) to run the ci/drush.js automation script which:
 # - Invokes ECS RunTask API to execute Drush commands in the drush container
 # - Streams CloudWatch logs back to the pipeline for visibility
 # - Reports success/failure based on task exit code
 .update:
   stage: Update  # All update jobs run in parallel within this stage
 
-  # Node.js 18 LTS (Alpine variant for smaller image size)
+  # Existing pinned Node.js 18 runtime; not a current LTS recommendation.
   image:
     name: node:18-alpine
     entrypoint: ['']  # Override entrypoint to allow direct command execution
@@ -391,9 +388,8 @@ gemnasium-dependency_scanning:
   variables:
     KANIKO_CACHE_ARGS: --cache --cache-repo=$WEBCMS_REPO_URL/webcms-$WEBCMS_ENVIRONMENT-cache
 
-  # Composer cache disabled - composer.lock must be regenerated on each build
-  # to prevent constraint mismatch errors when dependencies are updated
-  # Kaniko's layer cache provides sufficient build speed optimization
+  # No separate Composer cache here. The Dockerfile uses composer install with
+  # the committed lockfile; it does not regenerate that lockfile on each build.
   cache: {}
 
   before_script:
@@ -404,13 +400,13 @@ gemnasium-dependency_scanning:
 #endregion
 
 #region Image Builds
-# Docker image build jobs using Kaniko (rootless, GitLab-compatible Docker builder).
+# Docker image build jobs using Kaniko (daemonless, GitLab-compatible builder).
 # Builds application containers and mirrors third-party images to ECR.
 
 # Drupal Application Build Job
 # Builds the main Drupal application container with PHP-FPM
 # Uses matrix build to create multiple variants (drupal, nginx, drush)
-# Only runs when relevant Drupal files change to optimize build times
+# Build inclusion follows branch rules; dev can explicitly reuse an existing image.
 # Development branch builds - only dev site
 build:drupal:dev:
   extends: .kaniko
@@ -458,10 +454,6 @@ build:drupal:stage:
   rules:
     - if: '$CI_COMMIT_BRANCH == "staging"'
       when: always
-    - if: '$CI_COMMIT_TAG'
-      variables:
-        WEBCMS_IMAGE_TAG: $CI_COMMIT_TAG
-      when: always
     - when: never
   parallel:
     matrix:
@@ -483,6 +475,7 @@ build:drupal:stage:
     - echo '{"credsStore":"ecr-login"}' >/kaniko/.docker/config.json
     - echo $WEBCMS_REPO_URL/webcms-$WEBCMS_ENVIRONMENT-$WEBCMS_SITE-$WEBCMS_TARGET:$WEBCMS_IMAGE_TAG
   script:
+    - mkdir -p "$CI_PROJECT_DIR/image-digests/$WEBCMS_SITE"
     - cp $auth_json $CI_PROJECT_DIR/services/drupal/auth.json
     - /kaniko/executor
       $KANIKO_CACHE_ARGS
@@ -494,8 +487,13 @@ build:drupal:stage:
       --build-arg GIT_TAG=$CI_COMMIT_TAG
       --build-arg CACHE_BUST=$(date +%s)
       --target=$WEBCMS_TARGET
+      --digest-file=$CI_PROJECT_DIR/image-digests/$WEBCMS_SITE/$WEBCMS_TARGET.digest
       --destination=$WEBCMS_REPO_URL/webcms-$WEBCMS_ENVIRONMENT-$WEBCMS_SITE-$WEBCMS_TARGET:$WEBCMS_IMAGE_TAG
       --destination=$CI_REGISTRY_IMAGE/webcms-$WEBCMS_ENVIRONMENT-$WEBCMS_SITE-$WEBCMS_TARGET:$WEBCMS_IMAGE_TAG
+  artifacts:
+    paths:
+      - image-digests/
+    expire_in: 30 days
 
 #endregion
 
@@ -537,9 +535,8 @@ Prisma:Drupal:
     - job: "build:drupal:stage"
       optional: true
   rules:
-    - if: '$CI_COMMIT_TAG'
-      variables:
-        WEBCMS_IMAGE_TAG: $CI_COMMIT_TAG
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging"'
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == "staging"'
   parallel:
     matrix:
@@ -560,9 +557,8 @@ Prisma:Nginx:
     - job: "build:drupal:stage"
       optional: true
   rules:
-    - if: '$CI_COMMIT_TAG'
-      variables:
-        WEBCMS_IMAGE_TAG: $CI_COMMIT_TAG
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging"'
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == "staging"'
   parallel:
     matrix:
@@ -583,9 +579,8 @@ Prisma:Drush:
     - job: "build:drupal:stage"
       optional: true
   rules:
-    - if: '$CI_COMMIT_TAG'
-      variables:
-        WEBCMS_IMAGE_TAG: $CI_COMMIT_TAG
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging"'
+      allow_failure: false
     - if: '$CI_COMMIT_BRANCH == "staging"'
   parallel:
     matrix:
@@ -601,7 +596,7 @@ Prisma:Drush:
 
 # Preproduction AWS Account Jobs
 # These jobs manage infrastructure and application deployments in the preproduction AWS account.
-# This account hosts multiple logical environments: development site, staging site, and production (dev) site.
+# This account hosts development and staging sites; production deploys from its separate project.
 # All share WEBCMS_ENVIRONMENT=preproduction but differ by WEBCMS_SITE variable.
 
 # Infrastructure Provisioning Jobs (staging branch only)
@@ -610,7 +605,7 @@ infrastructure:preproduction:init:
   extends: .infrastructure
   stage: Infrastructure:Preprod:Init
   rules:
-    - if: '$CI_COMMIT_BRANCH == "staging"'  # Only run on staging branch (production deployments)
+    - if: '$CI_COMMIT_BRANCH == "staging"'  # Only run on staging branch
   variables:
     WEBCMS_ENVIRONMENT: preproduction
     TF_STATE_NAME: dev  # Shared state for preproduction infrastructure
@@ -935,6 +930,15 @@ deploy:stage:plan-es:
 
 deploy:stage:apply-en:
   extends: .deploy:staging
+  # Release mode requires a successful apply, not an optional manual attempt.
+  rules:
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging" && ($WEBCMS_SITE_FILTER == null || $WEBCMS_SITE_FILTER == "stage")'
+      when: manual
+      allow_failure: false
+    - if: '$CI_COMMIT_BRANCH == "staging" && ($WEBCMS_SITE_FILTER == null || $WEBCMS_SITE_FILTER == "stage")'
+      when: manual
+      allow_failure: true
+    - when: never
   stage: Deploy:Stage:Apply
   needs:
     - job: "deploy:stage:plan-en"
@@ -955,6 +959,15 @@ deploy:stage:apply-en:
 
 deploy:stage:apply-es:
   extends: .deploy:staging
+  # Release mode requires a successful apply, not an optional manual attempt.
+  rules:
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging" && ($WEBCMS_SITE_FILTER == null || $WEBCMS_SITE_FILTER == "stage")'
+      when: manual
+      allow_failure: false
+    - if: '$CI_COMMIT_BRANCH == "staging" && ($WEBCMS_SITE_FILTER == null || $WEBCMS_SITE_FILTER == "stage")'
+      when: manual
+      allow_failure: true
+    - when: never
   stage: Deploy:Stage:Apply
   needs:
     - job: "deploy:stage:plan-es"
@@ -987,6 +1000,9 @@ update:stage:en:
     - job: "deploy:stage:apply-en"
       optional: true
   rules:
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging" && ($WEBCMS_SITE_FILTER == null || $WEBCMS_SITE_FILTER == "stage")'
+      when: manual
+      allow_failure: false
     - if: '$WEBCMS_SITE_FILTER && $WEBCMS_SITE_FILTER != "stage"'
       when: never
     - if: '$CI_COMMIT_BRANCH == "staging"'
@@ -1007,13 +1023,14 @@ update:stage:en:
 update:stage:es:
   extends: .update
   stage: Update
-  # NOTE: No explicit `needs:` on `deploy:stage:apply-es`.
-  # That job is `when: manual` — if it's never clicked, an explicit
-  # `needs:` (even with `optional: true`) leaves this job blocked and
-  # ultimately marked as skipped at pipeline end. Relying on stage
-  # ordering (Update runs after Deploy:Stage:Apply) lets this job be
-  # triggered manually whether or not the apply was run.
+  # Match English ordering: maintenance cannot precede its language's apply.
+  needs:
+    - job: "deploy:stage:apply-es"
+      optional: true
   rules:
+    - if: '$RELEASES_ENABLED == "true" && $CI_COMMIT_BRANCH == "staging" && ($WEBCMS_SITE_FILTER == null || $WEBCMS_SITE_FILTER == "stage")'
+      when: manual
+      allow_failure: false
     - if: '$WEBCMS_SITE_FILTER && $WEBCMS_SITE_FILTER != "stage"'
       when: never
     - if: '$CI_COMMIT_BRANCH == "staging"'
@@ -1113,9 +1130,8 @@ artifacts:
 #endregion
 
 #region Automated Back-Merge (main branch only)
-# After a production release lands on main, automatically open a GitHub PR
-# to merge main back into development so the next sprint starts from a
-# clean, production-aligned baseline.
+# On application main pushes, open a main -> development branch-maintenance PR.
+# This is not triggered by the independent production deployment pipeline.
 
 open-backmerge-pr:
   stage: .post
@@ -1140,7 +1156,7 @@ open-backmerge-pr:
         "https://api.github.com/repos/USEPA/webcms/pulls" \
         -d '{
           "title": "chore: back-merge main into development",
-          "body": "Automated back-merge to sync production state into development after release.",
+          "body": "Automated branch-maintenance back-merge from main into development.",
           "head": "main",
           "base": "development"
         }'

@@ -3,9 +3,10 @@
 All notable changes to the EPA WebCMS are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-Releases are tagged on `staging` using the date-based scheme `vYYYY.MM.DD` (with
-an optional `.N` sequence for multiple same-day releases), as described in the
-[Release Tagging Process](docs/GIT_WORKFLOW.md#release-tagging-process).
+Historical releases used date-based tags. The versioned promotion workflow uses
+protected stable SemVer tags on exact approved staging commits in GitHub, as
+described in the [Versioning Guide](VERSIONING.md). Release publication remains
+opt-in until the documented cross-project prerequisites are configured.
 
 Entry categories: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**,
 **Security**.
@@ -13,6 +14,11 @@ Entry categories: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**
 ## [Unreleased]
 
 ### Added
+
+- CAE-4015: approved staging candidate and SemVer release manifests, preserving
+  the GitHub source/GitLab mirror boundary. The separate production repository
+  consumes releases with digest-preserving registry copies and digest-pinned
+  Terraform deployments; no application main merge or rebuild is required.
 
 - `docs/GIT_WORKFLOW.md`: dedicated, authoritative branching, merging, promotion,
   hotfix, freeze, release-tagging, automated back-merge, branch-protection, and
