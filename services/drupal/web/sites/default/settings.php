@@ -814,6 +814,27 @@ $settings['s3fs.use_s3_for_public'] = TRUE;
 $settings['s3fs.use_s3_for_private'] = TRUE;
 $settings['s3fs.upload_as_private'] = TRUE;
 
+// Enable scene authoring only on deployments with a dedicated shared volume
+// and a scanner. Keep the site's private file backend unchanged.
+if (getenv('WEBCMS_MODEL_LIBRARY') === '1') {
+  $settings['models_3d_scene_path'] = (string) getenv('WEBCMS_MODEL_LIBRARY_PATH');
+  $scanner_host = (string) getenv('WEBCMS_MODEL_CLAMAV_HOST');
+  $scanner_port = getenv('WEBCMS_MODEL_CLAMAV_PORT');
+  $scanner_port = $scanner_port === FALSE ? 3310 : filter_var($scanner_port, FILTER_VALIDATE_INT, [
+    'options' => ['min_range' => 1, 'max_range' => 65535],
+  ]);
+  // Upload Guard rejects unchecked files when the scanner is unavailable.
+  if (!$scanner_port || !filter_var($scanner_host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+    $config['clamav.settings']['enabled'] = FALSE;
+  }
+  $config['clamav.settings']['mode_daemon_tcpip']['hostname'] = $scanner_host;
+  $config['clamav.settings']['mode_daemon_tcpip']['port'] = (int) $scanner_port;
+  unset($scanner_host, $scanner_port);
+  // Filter local profile approvals before Config Split writes the library.
+  $settings['config_ignore_export_priority'] = 100;
+  $config['config_split.config_split.model_library']['status'] = TRUE;
+}
+
 $settings['php_storage']['twig']['directory'] = '/tmp/cache/twig';
 
 $env_name = getenv('WEBCMS_SITE');

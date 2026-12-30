@@ -123,6 +123,17 @@ RUN composer install \
 # Remove any Composer authentication file if present.
 RUN rm auth.json
 
+# Build the viewer from the package's lockfile. Ship the compiled assets and
+# license notices without including Node or the build dependencies at runtime.
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS model-viewer
+WORKDIR /viewer
+COPY --from=deps /app/web/modules/contrib/models_3d/ ./
+RUN npm ci --ignore-scripts --no-fund --no-audit \
+  && npm run build \
+  && test -s js/vendor/TransformControls.js \
+  && test -s js/vendor/STLExporter.js \
+  && test -s js/vendor/NOTICE.txt
+
 # Create the final Drupal 10 image - build this by specifying "docker build --target drupal"
 FROM base AS drupal
 
@@ -141,6 +152,7 @@ RUN \
 
 # Copy Composer-installed packages
 COPY --from=deps /app/web web
+COPY --from=model-viewer /viewer/js/vendor/ web/modules/contrib/models_3d/js/vendor/
 COPY --from=deps /app/vendor vendor
 COPY --from=deps /app/scripts scripts
 
