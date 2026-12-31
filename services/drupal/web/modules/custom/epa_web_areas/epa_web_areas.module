@@ -46,7 +46,8 @@ function epa_web_areas_validate_page_association(array &$form, FormStateInterfac
 
   $page = Node::load($id);
   $account = \Drupal::currentUser();
-  $relationship = $form_state->getFormObject()->getEntity();
+  $object = $form_state->getFormObject();
+  $relationship = $object instanceof EntityForm ? $object->getEntity() : NULL;
   $group = $relationship instanceof GroupRelationship ? $relationship->getGroup() : NULL;
   // An unassigned draft can lack edit access until it belongs to a Web Area.
   // Only its author may recover it without existing update access.
@@ -451,11 +452,13 @@ function epa_web_areas_group_media_submit($form, FormStateInterface $form_state)
  * @ingroup menu
  */
 function epa_web_areas_menu_local_actions_alter(&$local_actions) {
-  if (isset($local_actions['group_content.group_node_create_page'])) {
-    $local_actions['group_content.group_node_create_page']['appears_on'] = ['entity.group.canonical'];
-  }
-  if (isset($local_actions['group_content.group_node_add_page'])) {
-    $local_actions['group_content.group_node_add_page']['appears_on'] = ['entity.group.canonical'];
+  // Editors with the same site role can have different Web Area permissions.
+  // Vary the cached links as well as checking access on the destination route.
+  foreach (['group_content.group_node_create_page', 'group_content.group_node_add_page'] as $id) {
+    if (isset($local_actions[$id])) {
+      $local_actions[$id]['appears_on'] = ['entity.group.canonical'];
+      $local_actions[$id]['cache_contexts'][] = 'user.group_permissions';
+    }
   }
 }
 
