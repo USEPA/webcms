@@ -8,9 +8,18 @@ id: group_content.web_area-group_node-page.default
 targetEntityType: group_content
 bundle: web_area-group_node-page
 mode: default
-content: {  }
+content:
+  entity_id:
+    type: entity_reference_autocomplete
+    weight: 5
+    region: content
+    settings:
+      match_operator: CONTAINS
+      match_limit: 10
+      size: 60
+      placeholder: ''
+    third_party_settings: {  }
 hidden:
-  entity_id: true
   langcode: true
   path: true
   uid: true

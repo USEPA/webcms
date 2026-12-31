@@ -20,57 +20,50 @@ use Drupal\group\Entity\GroupInterface;
 use Drupal\layout_builder\Plugin\SectionStorage\OverridesSectionStorage;
 use Drupal\media_library\MediaLibraryState;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
-use Drupal\node\NodeInterface;
-
+use Drupal\node\Entity\Node;
 
 /**
- * Implements hook_entity_insert
- * https://jira.epa.gov/browse/WEBCMS-307
- * Resolves the issue where Web area association is not being maintained.
- * The problem is that the group shown in the node add form on a new node
- * is just a link. It is not associated with an actual group.
- * This hook_entity_insert resolves the issue by associating the group with
- * the entity being created. The group id passed from hook_form_alter in a session variable.
- *
+ * Implements hook_form_BASE_FORM_ID_alter() for group_content_form.
  */
+function epa_web_areas_form_group_content_form_alter(array &$form, FormStateInterface $form_state): void {
+  $object = $form_state->getFormObject();
+  if ($object instanceof EntityForm && $object->getOperation() === 'add'
+    && $object->getEntity()->bundle() === 'web_area-group_node-page'
+    && !$form_state->get('group_wizard')) {
+    $form['#validate'][] = 'epa_web_areas_validate_page_association';
+  }
+}
 
-function epa_web_areas_entity_insert(EntityInterface $entity): void {
-  // Only process Node entities.
-  if (!$entity instanceof NodeInterface) {
+/**
+ * Restricts existing Page selection to authorized editors and their own drafts.
+ */
+function epa_web_areas_validate_page_association(array &$form, FormStateInterface $form_state): void {
+  $id = $form_state->getValue(['entity_id', 0, 'target_id']);
+  if (!$id || $form_state->hasAnyErrors()) {
+    // The required autocomplete and Group constraints handle invalid input.
     return;
   }
 
-  $request = \Drupal::request();
-  if (!$request->hasSession()) {
-    return;
-  }
-
-  $session = $request->getSession();
-
-  // Retrieve target group ID if set in the session.
-  $target_id = $session->get('epa_web_areas.saved_group_id');
-
-  // Always clean up session state to avoid stale data on subsequent requests.
-  if ($session->has('epa_web_areas.saved_group_id')) {
-    $session->remove('epa_web_areas.saved_group_id');
-  }
-
-  // Defensively verify target_id exists before calling Group::load().
-  if (!empty($target_id)) {
-    $group = Group::load($target_id);
-
-    // Ensure we loaded a valid Group entity.
-    if ($group instanceof GroupInterface) {
-      $group->addContent($entity, 'group_node:' . $entity->bundle());
-    }
+  $page = Node::load($id);
+  $account = \Drupal::currentUser();
+  $object = $form_state->getFormObject();
+  $relationship = $object instanceof EntityForm ? $object->getEntity() : NULL;
+  $group = $relationship instanceof GroupRelationship ? $relationship->getGroup() : NULL;
+  // An unassigned draft can lack edit access until it belongs to a Web Area.
+  // Only its author may recover it without existing update access.
+  if (!$group || !$group->hasPermission('create group_node:page entity', $account)
+    || !$account->hasPermission('reassign group content')
+    || !$page || $page->bundle() !== 'page' || !$page->access('view', $account)
+    || (!$page->access('update', $account) && ($page->isPublished() || $page->getOwnerId() != $account->id()))
+    || GroupRelationship::loadByEntity($page)) {
+    $form_state->setErrorByName('entity_id', t('Choose an unassigned Basic page you can edit or an unassigned draft you created.'));
   }
 }
 
 /**
  * Implements hook_form_BASE_FORM_ID_alter() for node_form.
  *
- * - Hides field_hublinks if content belongs to a group using sidebar navigation.
- * - Stores group association ID in user session for new nodes.
+ * Show the Web Area while Group handles the relationship on form submission.
  */
 function epa_web_areas_form_node_form_alter(array &$form, FormStateInterface $form_state, string $form_id): void {
   $form_object = $form_state->getFormObject();
@@ -99,13 +92,6 @@ function epa_web_areas_form_node_form_alter(array &$form, FormStateInterface $fo
     if ($storage_group instanceof GroupInterface) {
       $group = $storage_group;
     }
-  }
-
-  // Only pass group ID to session if a valid group entity was resolved.
-  $request = \Drupal::request();
-  if ($group instanceof GroupInterface && $request->hasSession() && $entity->hasField('entitygroupfield') && $entity->isNew()) {
-    $session = $request->getSession();
-    $session->set('epa_web_areas.saved_group_id', $group->id());
   }
 
   // Add group label to form display if available.
@@ -466,11 +452,13 @@ function epa_web_areas_group_media_submit($form, FormStateInterface $form_state)
  * @ingroup menu
  */
 function epa_web_areas_menu_local_actions_alter(&$local_actions) {
-  if (isset($local_actions['group_content.group_node_create_page'])) {
-    $local_actions['group_content.group_node_create_page']['appears_on'] = ['entity.group.canonical'];
-  }
-  if (isset($local_actions['group_content.group_node_add_page'])) {
-    $local_actions['group_content.group_node_add_page']['appears_on'] = ['entity.group.canonical'];
+  // Editors with the same site role can have different Web Area permissions.
+  // Vary the cached links as well as checking access on the destination route.
+  foreach (['group_content.group_node_create_page', 'group_content.group_node_add_page'] as $id) {
+    if (isset($local_actions[$id])) {
+      $local_actions[$id]['appears_on'] = ['entity.group.canonical'];
+      $local_actions[$id]['cache_contexts'][] = 'user.group_permissions';
+    }
   }
 }
 
