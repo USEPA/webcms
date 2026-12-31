@@ -1,0 +1,31 @@
+uuid: 82a53a51-0dff-40fc-bf6a-f8d0747e1f61
+langcode: en
+status: false
+dependencies: {  }
+id: model_library
+label: '3D scenes and scene import scanning'
+description: 'Enable after verifying private storage and ClamAV. Scan scene archives and their parts during import. Ordinary uploads keep their existing validation.'
+weight: 10
+stackable: true
+no_patching: false
+storage: folder
+folder: ../config/model_library
+module:
+  clamav: 0
+  models_3d_interactions: 0
+  models_3d_scene: 0
+  upload_guard: 0
+theme: {  }
+complete_list: {  }
+partial_list:
+  - config_ignore.settings
+  - core.entity_view_display.node.page.default
+  - group.role.web_area-administrator
+  - group.role.web_area-anonymous
+  - group.role.web_area-approver
+  - group.role.web_area-editor
+  - group.role.web_area-member
+  - group.role.web_area-outsider
+  - views.view.group_media_search_api
+  - views.view.media_library
+  - views.view.media_search_api

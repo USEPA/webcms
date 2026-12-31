@@ -38,7 +38,7 @@ resource "aws_ecs_task_definition" "drupal_task" {
       essential = true
 
       # Inject the S3 information needed to connect for s3fs (cf. shared.tf)
-      environment = local.drupal_environment
+      environment = local.application_environment
 
       # Inject the DB credentials needed (cf. shared.tf)
       secrets = local.drupal_secrets

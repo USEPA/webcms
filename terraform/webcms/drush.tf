@@ -29,7 +29,7 @@ resource "aws_ecs_task_definition" "drush_task" {
       workingDirectory = "/var/www/html"
 
       # Use shared bindings so that Drush tasks can connect the same way Drupal does
-      environment = local.drupal_environment
+      environment = local.application_environment
       secrets     = local.drupal_secrets
 
       # Unlike the Drupal container, this uses the drush log group in order to make the

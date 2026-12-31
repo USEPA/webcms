@@ -1,0 +1,39 @@
+uuid: ac1cf4e3-5b7c-4bd1-8f62-b5851ddd8a33
+langcode: en
+status: true
+dependencies:
+  config:
+    - core.entity_view_mode.media.media_library
+    - field.field.media.model_scene.field_scene_package
+    - image.style.medium
+    - media.type.model_scene
+  module:
+    - svg_image
+id: media.model_scene.media_library
+targetEntityType: media
+bundle: model_scene
+mode: media_library
+content:
+  thumbnail:
+    type: image
+    label: hidden
+    settings:
+      image_link: ''
+      image_style: medium
+      image_loading:
+        attribute: lazy
+      svg_attributes:
+        width: null
+        height: null
+      svg_render_as_image: true
+    third_party_settings: {  }
+    weight: 0
+    region: content
+hidden:
+  created: true
+  entitygroupfield: true
+  field_scene_package: true
+  langcode: true
+  name: true
+  search_api_excerpt: true
+  uid: true
