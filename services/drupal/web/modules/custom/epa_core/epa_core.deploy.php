@@ -324,128 +324,90 @@ WHERE pfb.revision_id IS NULL
 }
 
 /**
- * Setting default values for field_image_style, field_title_placement, and field_flag_card_alignment
+ * Backfills missing card defaults in current and historical field storage.
  */
 function epa_core_deploy_0004_set_card_field_default_values(&$sandbox) {
   $database = \Drupal::database();
-  $prefixes = [
-    'paragraph__' => 'paragraphs_item',
-    'paragraph_revision__' => 'paragraphs_item_revision'
+  $fields = [
+    'field_image_style' => ['card_group', 'exdent'],
+    'field_title_placement' => ['card_group', 'media-first'],
+    'field_flag_card_alignment' => ['card', 'default'],
   ];
-  foreach ($prefixes as $table_prefix => $item_table) {
-    // It seems there is some issue that there are multiple revisions of the same paragraph in the same table
-    // Going to delete those records first
-    $item_table = $item_table . '_field_data';
-
-    $field_table = $table_prefix . 'field_image_style';
-    $database->query("DELETE f FROM $field_table as f LEFT JOIN $item_table as i on f.revision_id = i.revision_id WHERE i.revision_id IS NULL");
-
-    // Update all card_group paragraph revision and non-revision items to set field_image_style if a value is not already set.
-    $missing_image_styles_paragraphs = $database->query("SELECT DISTINCT p.id, p.revision_id, i.revision_id AS field_revision_id FROM $item_table AS p LEFT JOIN $field_table AS i ON p.id = i.entity_id AND p.revision_id = i.revision_id WHERE p.type = 'card_group' AND i.field_image_style_value IS NULL")->fetchAll();
-    foreach ($missing_image_styles_paragraphs as $paragraph) {
-      if (empty($paragraph->field_revision_id)) {
-        // Record does not exist in field table.
-        try {
-          $database->insert($field_table)->fields([
-            'bundle' => 'card_group',
-            'deleted' => 0,
-            'entity_id' => $paragraph->id,
-            'revision_id' => $paragraph->revision_id,
-            'langcode' => 'en',
-            'delta' => 0,
-            'field_image_style_value' => 'exdent'
-          ])->execute();
-        }
-        catch (\Exception $e) {
-          \Drupal::logger('epa_core')->error("Error inserting record into $field_table table: " . $e->getMessage());
-        }
+  $tables = [
+    'paragraph__' => 'paragraphs_item_field_data',
+    'paragraph_revision__' => 'paragraphs_item_revision_field_data',
+  ];
+  $batch_size = 250;
+  $changed = [];
+  $sandbox['#finished'] = 1;
+  foreach ($tables as $prefix => $source) {
+    $historical = $prefix === 'paragraph_revision__';
+    $other = $historical ? 'paragraph__' : 'paragraph_revision__';
+    foreach ($fields as $name => [$bundle, $default]) {
+      $table = $prefix . $name;
+      $column = $name . '_value';
+      $query = $database->select($source, 'p');
+      // Only the base table reliably identifies the bundle across revisions.
+      $query->innerJoin('paragraphs_item', 'base', 'base.id = p.id');
+      $query->condition('base.type', $bundle);
+      if ($historical) {
+        $query->innerJoin('paragraphs_item_revision', 'rev', 'rev.id = p.id AND rev.revision_id = p.revision_id');
       }
       else {
-        // Record does exist but is null, run update instead.
-        try {
-          $database->update($field_table)->fields([
-            'field_image_style_value' => 'exdent'
-          ])->execute();
-        }
-        catch (\Exception $e) {
-          \Drupal::logger('epa_core')->error("Error updating record into $field_table table: " . $e->getMessage());
-        }
+        $query->where('base.revision_id = p.revision_id');
+      }
+      // Core stores a shared field once, in the revision's original language.
+      $definitions = \Drupal::service('entity_field.manager')->getFieldDefinitions('paragraph', $bundle);
+      if (!$definitions[$name]->isTranslatable()) {
+        $query->condition('p.default_langcode', 1);
+      }
 
+      // Match the physical primary key. Current storage omits revision_id.
+      // A stale or mismatched row occupying that key must be left untouched.
+      $key = '%alias.entity_id = p.id AND %alias.langcode = p.langcode AND %alias.deleted = 0 AND %alias.delta = 0';
+      $revision_key = $key . ' AND %alias.revision_id = p.revision_id';
+      $query->leftJoin($table, 'f', $historical ? $revision_key : $key);
+      $peer_key = $revision_key . ' AND %alias.bundle = base.type AND p.revision_id = base.revision_id';
+      $query->leftJoin($other . $name, 'peer', $peer_key);
+      $query->fields('p', ['id', 'revision_id', 'langcode']);
+      $query->addField('f', 'entity_id', 'existing_id');
+      $query->addField('peer', $column, 'saved_value');
+      $query->where("f.entity_id IS NULL OR (f.bundle = base.type AND f.revision_id = p.revision_id AND (f.$column IS NULL OR LENGTH(f.$column) = 0))");
+      $rows = $query->orderBy('p.revision_id')->orderBy('p.langcode')
+        ->range(0, $batch_size)->execute()->fetchAll();
+
+      foreach ($rows as $row) {
+        $identity = [
+          'bundle' => $bundle,
+          'deleted' => 0,
+          'entity_id' => $row->id,
+          'revision_id' => $row->revision_id,
+          'langcode' => $row->langcode,
+          'delta' => 0,
+        ];
+        // Preserve the author's choice if only one copy of a revision exists.
+        $value = (string) $row->saved_value !== '' ? $row->saved_value : $default;
+        if ($row->existing_id === NULL) {
+          $database->insert($table)->fields($identity + [$column => $value])->execute();
+        }
+        else {
+          $update = $database->update($table)->fields([$column => $value]);
+          foreach ($identity as $field => $key_value) {
+            $update->condition($field, $key_value);
+          }
+          $update->where("$column IS NULL OR LENGTH($column) = 0")->execute();
+        }
+        $changed[$row->id] = $row->id;
+      }
+      if (count($rows) === $batch_size) {
+        // Completed rows no longer match. Avoid skipping rows with an offset.
+        $sandbox['#finished'] = 0.5;
+        break 2;
       }
     }
-
-    // Update all card_group paragraph revision and non-revision items to set field_title_placement if a value is not already set.
-    $field_table = $table_prefix . 'field_title_placement';
-    $database->query("DELETE f FROM $field_table as f LEFT JOIN $item_table as i on f.revision_id = i.revision_id WHERE i.revision_id IS NULL");
-
-    $missing_title_placement_paragraphs = $database->query("SELECT DISTINCT p.id, p.revision_id, i.revision_id AS field_revision_id FROM $item_table AS p LEFT JOIN $field_table AS i ON p.revision_id = i.revision_id WHERE p.type = 'card_group' AND i.field_title_placement_value IS NULL")->fetchAll();
-    foreach ($missing_title_placement_paragraphs as $paragraph) {
-      if (empty($paragraph->field_revision_id)) {
-        // Record does not exist in field table.
-        try {
-          $database->insert($field_table)->fields([
-            'bundle' => 'card_group',
-            'deleted' => 0,
-            'entity_id' => $paragraph->id,
-            'revision_id' => $paragraph->revision_id,
-            'langcode' => 'en',
-            'delta' => 0,
-            'field_title_placement_value' => 'media-first'
-          ])->execute();
-        }
-        catch (\Exception $e) {
-          \Drupal::logger('epa_core')->error("Error inserting record into $field_table table: " . $e->getMessage());
-        }
-      }
-      else {
-        // Record does exist but is null, run update.
-        try {
-          $database->update($field_table)->fields([
-            'field_title_placement_value' => 'media-first'
-          ])->execute();
-        }
-        catch (\Exception $e) {
-          \Drupal::logger('epa_core')->error("Error updating record into $field_table table: " . $e->getMessage());
-        }
-      }
-
-    }
-
-    // Update all card paragraph revision and non-revision items to set field_flag_card_alignment if a value is not already set.
-    $field_table = $table_prefix . 'field_flag_card_alignment';
-    $database->query("DELETE f FROM $field_table as f LEFT JOIN $item_table as i on f.revision_id = i.revision_id WHERE i.revision_id IS NULL");
-    $missing_flag_alignment_paragraphs = $database->query("SELECT DISTINCT p.id, p.revision_id, i.revision_id as field_revision_id FROM $item_table AS p LEFT JOIN $field_table AS i ON p.revision_id = i.revision_id WHERE p.type = 'card' AND i.field_flag_card_alignment_value IS NULL")->fetchAll();
-    foreach ($missing_flag_alignment_paragraphs as $paragraph) {
-      if (empty($paragraph->field_revision_id)) {
-        // Record does not exist in field table.
-        try {
-          $database->insert($field_table)->fields([
-            'bundle' => 'card',
-            'deleted' => 0,
-            'entity_id' => $paragraph->id,
-            'revision_id' => $paragraph->revision_id,
-            'langcode' => 'en',
-            'delta' => 0,
-            'field_flag_card_alignment_value' => 'default'
-          ])->execute();
-        }
-        catch (\Exception $e) {
-          \Drupal::logger('epa_core')->error("Error inserting record into $field_table table: " . $e->getMessage());
-        }
-      }
-    else {
-      // Record does exist but is null, run update.
-      try {
-        $database->update($field_table)->fields([
-          'field_flag_card_alignment_value' => 'default'
-        ])->execute();
-      }
-      catch (\Exception $e) {
-        \Drupal::logger('epa_core')->error("Error updating record into $field_table table: " . $e->getMessage());
-      }
-
-      }
-    }
+  }
+  if ($changed) {
+    \Drupal::entityTypeManager()->getStorage('paragraph')->resetCache(array_values($changed));
   }
 }
 
