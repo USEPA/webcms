@@ -1,9 +1,15 @@
 # Provision the WebCMS model library
 
 The library uses the existing uploads bucket and task role for each site
-and language. Choose a private ClamAV service before enabling imports.
+and language. Choose one import policy per site and language.
 With no model settings, Terraform creates no resources for the library
 and leaves task definitions unchanged.
+
+| Import policy | When to use it | Additional service |
+| --- | --- | --- |
+| Independently reviewed archives | A fixed collection of ZIPs reviewed before delivery | None in WebCMS |
+| Existing scanner | Editors need to upload new, previously unseen archives | An approved private ClamAV endpoint |
+| Shared scanner | Editors need live scans and no suitable endpoint exists | A private ClamAV service for the environment |
 
 ## Check storage and scanning
 
@@ -17,18 +23,56 @@ and leaves task definitions unchanged.
   Confirm that backups cover the scene prefix and test restoring it with
   the matching database. Account for S3 requests, stored versions,
   replication and transfer when estimating costs.
-- **Scanner.** The name must resolve to private IPv4 addresses in the RFC
-  1918 ranges from both Drupal and Drush. Restrict ingress to trusted clients
-  and check egress from the Drupal security group. The [ClamAV TCP
-  protocol](https://docs.clamav.net/manual/Usage/Scanning.html) has no built-in
-  authentication or encryption. Use an approved protected network. Do not
-  expose the port publicly. Confirm UTC signature dates, updates, capacity
-  and the [scan limits](../services/drupal/MODEL_LIBRARY.md#before-enabling-scenes).
+- **Live scanning only.** The scanner hostname must resolve to private
+  IPv4 addresses in the RFC 1918 ranges from both Drupal and Drush.
+  Restrict ingress to trusted clients and check egress from the Drupal
+  security group. The [ClamAV TCP protocol](https://docs.clamav.net/manual/Usage/Scanning.html)
+  has no built-in authentication or encryption. Use an approved private
+  network and keep the port closed to public traffic. Check capacity,
+  signature updates, UTC dates and the
+  [scan limits](../services/drupal/MODEL_LIBRARY.md#before-enabling-scenes).
   Only scene imports add upload checks in this configuration.
+
+## Independently reviewed archives
+
+Use this option only when the site accepts an independent malware review.
+It avoids a continuously running scanner for a small, fixed collection.
+The reviewer scans the exact ZIP and every member outside WebCMS. Retain
+the clean report in the approved review system. A checksum alone cannot
+establish that a file was scanned.
+
+In the site's scoped **webcms** `TERRAFORM_TFVARS`, set
+`model_library_approvals` to a map of site-language keys to review lists.
+For example, under `dev-en`, provide one record for the original archive
+and another for any separately reviewed supplement. Use one to 16 distinct
+archives per key and supply these fields for each record.
+
+| Field | Value |
+| --- | --- |
+| `sha256` | The 64 lowercase hexadecimal characters of the exact ZIP digest. |
+| `scanned_at` | Time the scan completed, in whole UTC seconds since the Unix epoch. |
+| `expires_at` | Future expiry in the same units, at most 90 days after the scan. |
+| `verdict` | `clean` after successful review of the archive and its contents. |
+| `reviewer` | A nonsecret reviewer reference. |
+| `evidence` | A nonsecret reference to the retained scan report. |
+
+Use 1–120 printable ASCII characters for each reference, without leading
+or trailing spaces. Keep review records, archives and hashes out of Git.
+Terraform state and ECS task definitions contain these values. Restrict
+access and never include credentials, personal details or signed links.
+
+Omit the same key from `model_libraries`. Listing it twice fails the plan.
+Leave `model_scanner` unset unless another site needs the shared service.
+Terraform passes the list as `WEBCMS_MODEL_APPROVALS` to Drupal and Drush.
+One invalid or expired record blocks the whole list during deployment
+and import. There is no fallback to a scanner. Review changed ZIPs again,
+including repackaged files.
+Schedule renewals before expiry and roll out revised settings to all tasks.
+To withdraw published content, follow the [withdrawal steps](../services/drupal/MODEL_LIBRARY.md#withdrawal-and-rollback).
 
 ## Provision a scanner only if needed
 
-Skip this section if an approved private scanner is available. The shared
+Skip this section for reviewed archives or an existing scanner. The shared
 [infrastructure](infrastructure/) and [application](webcms/) modules have
 separate Terraform states. Set the inputs in the corresponding scoped GitLab
 `TERRAFORM_TFVARS` files. Keep account settings and model files outside Git.
@@ -88,7 +132,7 @@ if availability requirements justify twice the compute cost. A single task
 can interrupt new imports during an outage. Check ongoing Fargate, private
 DNS, monitoring, network, storage and backup charges with the account owner.
 
-## Connect the site
+## Connect a live scanner
 
 Set `model_libraries` in the site's **webcms** variables. Omit sites that
 do not use the library. For an existing scanner, replace the example DNS
@@ -114,24 +158,29 @@ The deployment role needs read access to
 parameter stops the plan. Neither option changes how the site receives
 its uploads bucket and region.
 
+## Verify the deployment
+
 Review the application plan. Both Drupal and Drush should receive the same
-three library settings. Nginx needs no changes. Use a full image build.
+library settings. Nginx needs no changes. Use a full image build.
 Confirm that both task revisions match the build before starting the update.
 The [Drush preflight](../services/drupal/scripts/ecs/check-model-library.php)
 writes a disposable object, verifies the stored bytes, requires an anonymous
-read to return HTTP 403 and deletes the probe. It also checks the signature
-date of each scanner address before changing maintenance state. A failed
-check halts the update. It cannot undo an ECS rollout already in progress.
+read to return HTTP 403 and deletes the probe. Before changing maintenance
+state it also validates the review list or, for live scanning, checks the
+signature date of each scanner address. A failed check halts the update.
+It cannot undo an ECS rollout already in progress.
 
 Follow the [WebCMS acceptance checks](../services/drupal/MODEL_LIBRARY.md#deployment)
 before approving content. Verify a scene saved on one task opens on another.
-Test a cold import, concurrent imports and scanner failure on an isolated
-site. Confirm ordinary uploads still work.
+Test a cold import and concurrent imports on an isolated site. Confirm an
+unapproved archive or a scanner outage blocks the relevant import while
+ordinary uploads still work.
 
 ## Rollback
 
-Keep the site binding in place during ordinary updates. Removing it before
-a configuration import can uninstall the scene library. To suspend publication,
+Keep the site binding in place during ordinary updates. Renew expiring
+reviews before deployment. Removing the site from both maps before a
+configuration import can uninstall the scene library. To suspend publication,
 withdraw the Media items. To roll back a deployment, pause writes and restore
 the matching application revision, variables, database and files together.
 Keep the scene prefix and backups. Retire a shared scanner only after every
@@ -143,6 +192,6 @@ Use a clean checkout without backend files or site variables. In each module
 directory run `terraform init -backend=false` and `terraform validate`.
 Use Terraform 1.7 or newer for `terraform test`. The tests use mock providers.
 Install the locked Composer dependencies in `services/drupal` and use
-PHP 8.3. From the repository root, run `node --test ci/model-library.test.js`.
+PHP 8.3 with PDO MySQL. From the repository root, run `node --test ci/model-library.test.js`.
 The AWS SDK and scanner tests use loopback services. Confirm account
 permissions, connectivity and scanner throughput in the target environment.

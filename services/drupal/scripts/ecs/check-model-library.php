@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
+use Drupal\upload_guard\PackagePolicy;
 
 /**
  * Verifies private access with a disposable object before accepting imports.
@@ -146,10 +147,32 @@ function model_scanner_ready(string $host, int $port): bool {
   return TRUE;
 }
 
+/**
+ * Checks the deployment records without bootstrapping the previous schema.
+ */
+function model_approvals_ready(string $approvals): bool {
+  if (getenv('WEBCMS_MODEL_CLAMAV_HOST') !== FALSE || getenv('WEBCMS_MODEL_CLAMAV_PORT') !== FALSE
+    || !str_starts_with(ltrim($approvals), '[')) {
+    return FALSE;
+  }
+  require_once dirname(__DIR__, 2) . '/web/modules/contrib/upload_guard/src/PackagePolicy.php';
+  return PackagePolicy::validApprovals(json_decode($approvals, TRUE, 4), time());
+}
+
 if (getenv('WEBCMS_MODEL_LIBRARY') === '1') {
+  $approvals = getenv('WEBCMS_MODEL_APPROVALS');
+  if ($approvals !== FALSE && !model_approvals_ready($approvals)) {
+    fwrite(STDERR, "Check scene approval records, expiry dates and conflicting scanner settings.\n");
+    exit(1);
+  }
+
   if (!model_check_bucket()) {
     fwrite(STDERR, "Check private model storage, S3 permissions and access restrictions.\n");
     exit(1);
+  }
+
+  if ($approvals !== FALSE) {
+    exit(0);
   }
 
   $port = getenv('WEBCMS_MODEL_CLAMAV_PORT');

@@ -16,20 +16,24 @@ approvals separately. Remote airway generation stays off.
 ## Before enabling scenes
 
 Use the [Terraform setup guide](../../terraform/MODEL_LIBRARY.md) to connect
-the site's existing uploads bucket and choose a private scanner. Drupal
+the site's existing uploads bucket and choose a review policy. Drupal
 and Drush share these settings.
 
-**Only 3D scene imports add scanning to the upload workflow.** The deployment
-locks [Upload Guard 1.1.0](https://www.drupal.org/project/upload_guard/releases/1.1.0)
-to **Explicit integrations only**. The scene importer checks the ZIP and its
-parts. A missing verdict, stale signatures or an unavailable scanner blocks
-the import. Ordinary document, image and ZIP fields retain their existing
-Drupal validation without a new scanner dependency.
+[Upload Guard 1.2.0](https://www.drupal.org/project/upload_guard/releases/1.2.0)
+uses **Explicit integrations only**. Ordinary document, image and ZIP
+fields retain their existing Drupal validation. A scene ZIP can contain up
+to 64 MiB compressed and 96 MiB expanded.
+
+- **Independently reviewed archives** allow only exact ZIPs with a current
+  clean review covering the archive and every member. ClamAV stays disabled.
+  Editors cannot assemble a new archive from Media or export a portable
+  scene in this mode. The viewer still uses the separate interaction profile.
+- **Live scanning** checks the ZIP and its members with a private ClamAV
+  service. A missing verdict, stale signatures or an unavailable scanner
+  blocks the import. This configuration grants no scene export permission.
 
 Review any new integration that calls Upload Guard before enabling it.
 Verified Storage would also scan ordinary writes. Leave it disabled here.
-This change grants no scene export permission. If an authorized administrator
-exports a portable scene, 3D Models also checks the generated ZIP.
 
 1. Back up the database, configuration and uploads bucket together. Include
    the private scene objects and any previous storage locations. Retain the
@@ -43,18 +47,16 @@ exports a portable scene, 3D Models also checks the generated ZIP.
    links. Allow up to 256 MiB for the archive cache per service user, plus
    space for active imports. Existing archives keep their original locations.
    Keep the bucket name and object keys intact when restoring a backup.
-3. Restrict the ClamAV daemon to a private network and trusted clients.
+3. For reviewed archives, ask the platform owner to configure the
+   [independent reviews][reviews].
+   Each supplement needs its own clean review. A profile approval controls
+   viewer behavior and cannot authorize a ZIP.
+4. For live scanning, restrict ClamAV to a private network and trusted clients.
    Confirm that `VERSION` reports signatures no more than 48 hours old.
-   Set `StreamMaxLength` and `MaxFileSize` to at least 96 MiB. A scene ZIP
-   can contain up to 64 MiB compressed and 96 MiB expanded. Allow room for
-   both in `MaxScanSize` and enable `AlertExceedsMax`. Budget temporary
-   space for two concurrent scans. Test socket and daemon timeouts against
-   the 60-second scan budget.
-4. In staging, check that `drush upload-guard:status` reports
-   `scan_scope` as `integrations` and `maximum_bytes` as `100663296`.
-   Verify an import with the scanner online. On an isolated test site,
-   disconnect the scanner and confirm that preview and save fail while
-   ordinary uploads still work. Reconnect the scanner and retry the import.
+   Set `StreamMaxLength` and `MaxFileSize` to at least 96 MiB. Allow room for
+   both compressed and expanded data in `MaxScanSize` and enable
+   `AlertExceedsMax`. Budget temporary space for two concurrent scans.
+   Test socket and daemon timeouts against the 60-second scan budget.
 
 ## Deployment
 
@@ -74,8 +76,9 @@ archive contents and inventory files out of the repository.
 | `WEBCMS_MODEL_LIBRARY` | Set to `1` to enable the split. Leave unset for a new site without scenes. |
 | `WEBCMS_S3_BUCKET` | Existing uploads bucket for this site and language. |
 | `WEBCMS_S3_REGION` | Existing region of the uploads bucket. |
-| `WEBCMS_MODEL_CLAMAV_HOST` | Private scanner hostname without a URL scheme or credentials. |
-| `WEBCMS_MODEL_CLAMAV_PORT` | TCP port from 1 to 65535. Omit for 3310. |
+| `WEBCMS_MODEL_APPROVALS` | Reviewed archives only. JSON array of current review records. Omit both scanner variables. |
+| `WEBCMS_MODEL_CLAMAV_HOST` | Live scanning only. Private scanner hostname without a URL scheme or credentials. Omit the review list. |
+| `WEBCMS_MODEL_CLAMAV_PORT` | Live scanning only. TCP port from 1 to 65535. Omit for 3310. |
 
 1. Build the images from the same revision. The [Dockerfile](Dockerfile)
    builds the viewer from its lockfile. Confirm PHP ZIP is available and
@@ -84,16 +87,23 @@ archive contents and inventory files out of the repository.
    deployment task and all replicas. Run the
    [standard update stage](../../docs/cicd-pipeline.md) and compare
    `drush config:status` with the predeployment baseline.
-3. Check **Reports → Status report** and **Configuration → Media → Upload Guard**.
-   Confirm the scanner is ready and a small test scene saved on one replica
-   opens on another. Verify that anonymous requests for its S3 object fail.
+3. Check `drush upload-guard:status` in staging. Confirm `scan_scope` is
+   `integrations` and `maximum_bytes` is `100663296`. For reviewed archives,
+   check `package_policies.models_3d_scene` for `mode: approved` and
+   `ready: true`. Scanner health is separate. Verify an approved ZIP works
+   and a changed copy fails. For live scanning, check scanner health and
+   verify imports fail during a simulated outage on an isolated test site.
+   Confirm ordinary uploads work in both cases.
+4. Check **Reports → Status report** and **Configuration → Media → Upload Guard**.
+   Confirm a scene saved on one replica opens on another. Verify that
+   anonymous requests for its S3 object fail.
    After approving the inventory in staging, repeat the import. Confirm that
    the approval survives and neither the main export nor the
    [split export](config/model_library) contains the inventory.
 
 ## Prepare the Human Respiratory System Model
 
-This workflow requires [3D Models 2.1.0](https://www.drupal.org/project/models_3d/releases/2.1.0).
+This workflow requires [3D Models 2.2.0](https://www.drupal.org/project/models_3d/releases/2.2.0).
 The site builder needs the original `3dhrs.zip` and a separate
 [version 2 interaction profile][profiles] from the model owner. The JSON
 inventory maps the parts to the model’s controls. The viewer uses these
@@ -158,8 +168,9 @@ settings without running code from the archive. Keep both files outside Git.
 
 ## Withdrawal and rollback
 
-Unpublish the scene Media and any separate supplement to withdraw their
-geometry. Removing a block affects only its page. Withdrawing the profile
+Removing or expiring a review blocks future imports. Unpublish the scene
+Media and any separate supplement to withdraw their geometry. Removing a
+block affects only its page. Withdrawing the profile
 alone leaves the standard viewer available. Keep the split enabled while saved
 scenes depend on it. For a rollback, pause writes and restore the matching
 database, uploads, environment and images together. Verify
@@ -168,8 +179,9 @@ removal, preserve the originals and revisions, migrate dependent content
 and follow the [configuration removal workflow](CONFIG_SYNC_WORKFLOW.md)
 before removing any packages.
 
-[storage]: https://git.drupalcode.org/project/models_3d/-/blob/2.1.0/modules/models_3d_scene/README.md#private-amazon-s3-storage
-[scenes]: https://git.drupalcode.org/project/models_3d/-/blob/2.1.0/modules/models_3d_scene/README.md
+[reviews]: ../../terraform/MODEL_LIBRARY.md#independently-reviewed-archives
+[storage]: https://git.drupalcode.org/project/models_3d/-/blob/2.2.0/modules/models_3d_scene/README.md#private-amazon-s3-storage
+[scenes]: https://git.drupalcode.org/project/models_3d/-/blob/2.2.0/modules/models_3d_scene/README.md
 [interactions]: https://git.drupalcode.org/project/models_3d/-/blob/2.x/modules/models_3d_interactions/README.md
 [upgrade]: https://git.drupalcode.org/project/models_3d/-/blob/2.x/UPGRADE.md
 [profiles]: https://git.drupalcode.org/project/models_3d/-/blob/2.x/modules/models_3d_interactions/PROFILES.md

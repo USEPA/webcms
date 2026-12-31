@@ -821,19 +821,34 @@ if (getenv('WEBCMS_MODEL_LIBRARY') === '1') {
     'region' => (string) getenv('WEBCMS_S3_REGION'),
     'prefix' => 'models-3d-scenes',
   ];
-  $scanner_host = (string) getenv('WEBCMS_MODEL_CLAMAV_HOST');
-  $scanner_port = getenv('WEBCMS_MODEL_CLAMAV_PORT');
-  $scanner_port = $scanner_port === FALSE ? 3310 : filter_var($scanner_port, FILTER_VALIDATE_INT, [
-    'options' => ['min_range' => 1, 'max_range' => 65535],
-  ]);
-  // Scene imports request scans directly. Keep ordinary uploads independent.
+  // Keep ordinary uploads independent of the scene import policy.
   $settings['upload_guard']['scan_scope'] = 'integrations';
-  if (!$scanner_port || !filter_var($scanner_host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+  $approvals = getenv('WEBCMS_MODEL_APPROVALS');
+  if ($approvals !== FALSE) {
+    // Invalid or conflicting approvals must block imports without a fallback.
     $config['clamav.settings']['enabled'] = FALSE;
+    $valid_source = getenv('WEBCMS_MODEL_CLAMAV_HOST') === FALSE
+      && getenv('WEBCMS_MODEL_CLAMAV_PORT') === FALSE && str_starts_with(ltrim($approvals), '[');
+    $settings['upload_guard']['package_policies']['models_3d_scene'] = [
+      'mode' => 'approved',
+      'approvals' => $valid_source ? (json_decode($approvals, TRUE, 4) ?? []) : [],
+    ];
+    unset($valid_source);
   }
-  $config['clamav.settings']['mode_daemon_tcpip']['hostname'] = $scanner_host;
-  $config['clamav.settings']['mode_daemon_tcpip']['port'] = (int) $scanner_port;
-  unset($scanner_host, $scanner_port);
+  else {
+    $scanner_host = (string) getenv('WEBCMS_MODEL_CLAMAV_HOST');
+    $scanner_port = getenv('WEBCMS_MODEL_CLAMAV_PORT');
+    $scanner_port = $scanner_port === FALSE ? 3310 : filter_var($scanner_port, FILTER_VALIDATE_INT, [
+      'options' => ['min_range' => 1, 'max_range' => 65535],
+    ]);
+    if (!$scanner_port || !filter_var($scanner_host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+      $config['clamav.settings']['enabled'] = FALSE;
+    }
+    $config['clamav.settings']['mode_daemon_tcpip']['hostname'] = $scanner_host;
+    $config['clamav.settings']['mode_daemon_tcpip']['port'] = (int) $scanner_port;
+    unset($scanner_host, $scanner_port);
+  }
+  unset($approvals);
   // Filter local profile approvals before Config Split writes the library.
   $settings['config_ignore_export_priority'] = 100;
   $config['config_split.config_split.model_library']['status'] = TRUE;

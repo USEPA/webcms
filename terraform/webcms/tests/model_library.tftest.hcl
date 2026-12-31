@@ -146,3 +146,76 @@ run "managed_scanner" {
     error_message = "The shared scanner uses the environment binding while storage stays specific to the site and language."
   }
 }
+
+run "approved_archives" {
+  command = plan
+  variables {
+    # A sibling language uses a live scanner. Its binding must stay separate.
+    model_libraries = { dev-es = { scanner = null } }
+    model_library_approvals = {
+      dev-en = [for label in ["example", "supplement"] : {
+        sha256     = sha256(label)
+        scanned_at = 1000
+        expires_at = 2000
+        verdict    = "clean"
+        reviewer   = "Review desk"
+        evidence   = label
+      }]
+    }
+  }
+  assert {
+    condition = length(data.aws_ssm_parameter.model_scanner) == 0 && alltrue([for task in [aws_ecs_task_definition.drupal_task, aws_ecs_task_definition.drush_task] :
+      length(task.volume) == 0 && alltrue([for container in jsondecode(task.container_definitions) :
+        container.name == "nginx" ?
+        !anytrue([for e in container.environment : startswith(e.name, "WEBCMS_MODEL_")]) :
+        { for e in container.environment : e.name => e.value if startswith(e.name, "WEBCMS_MODEL_") } == {
+          WEBCMS_MODEL_LIBRARY   = "1"
+          WEBCMS_MODEL_APPROVALS = jsonencode(var.model_library_approvals["dev-en"])
+        }
+      ])
+    ])
+    error_message = "Only Drupal and Drush should receive reviews, with no scanner binding."
+  }
+}
+
+run "reject_empty_approvals" {
+  command = plan
+  variables {
+    model_library_approvals = { dev-en = [] }
+  }
+  expect_failures = [var.model_library_approvals]
+}
+
+run "reject_duplicate_approvals" {
+  command = plan
+  variables {
+    model_library_approvals = {
+      dev-en = [for label in ["example", "duplicate"] : {
+        sha256     = sha256("same archive")
+        scanned_at = 1000
+        expires_at = 2000
+        verdict    = "clean"
+        reviewer   = "Review desk"
+        evidence   = label
+      }]
+    }
+  }
+  expect_failures = [var.model_library_approvals]
+}
+
+run "reject_excessive_validity" {
+  command = plan
+  variables {
+    model_library_approvals = {
+      dev-en = [{
+        sha256     = sha256("example")
+        scanned_at = 1000
+        expires_at = 1000 + 91 * 86400
+        verdict    = "clean"
+        reviewer   = "Review desk"
+        evidence   = "example"
+      }]
+    }
+  }
+  expect_failures = [var.model_library_approvals]
+}
