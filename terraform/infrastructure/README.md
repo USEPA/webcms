@@ -1,5 +1,7 @@
 # WebCMS Infrastructure Templates
 
+For optional 3D scene storage and upload scanning, see the [model library setup guide](../MODEL_LIBRARY.md).
+
 ## Table of Contents
 
 - [Table of Contents](#table-of-contents)

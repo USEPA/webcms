@@ -16,8 +16,23 @@ resource "aws_ecs_task_definition" "drush_task" {
     cpu_architecture        = var.cpu_architecture
   }
 
+  dynamic "volume" {
+    for_each = local.model_enabled ? [1] : []
+    content {
+      name = "model-library"
+      efs_volume_configuration {
+        file_system_id     = local.model_storage.file_system_id
+        transit_encryption = "ENABLED"
+        authorization_config {
+          access_point_id = local.model_storage.access_point_id
+          iam             = "ENABLED"
+        }
+      }
+    }
+  }
+
   container_definitions = jsonencode([
-    {
+    merge({
       name  = "drush"
       image = "${data.aws_ssm_parameter.ecr_drush.value}:${var.image_tag}"
 
@@ -29,7 +44,7 @@ resource "aws_ecs_task_definition" "drush_task" {
       workingDirectory = "/var/www/html"
 
       # Use shared bindings so that Drush tasks can connect the same way Drupal does
-      environment = local.drupal_environment
+      environment = local.application_environment
       secrets     = local.drupal_secrets
 
       # Unlike the Drupal container, this uses the drush log group in order to make the
@@ -43,7 +58,7 @@ resource "aws_ecs_task_definition" "drush_task" {
           awslogs-stream-prefix = "drush"
         }
       }
-    },
+    }, local.model_mount),
   ])
 
   tags = var.tags

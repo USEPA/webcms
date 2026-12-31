@@ -52,9 +52,15 @@ const drushScriptUpdbFirst = dedent`
 
 // Select the appropriate script based on DRUSH_ORDER environment variable
 const drushOrder = process.env.DRUSH_ORDER;
-const drushScript = drushOrder === 'updb-first' ? drushScriptUpdbFirst : drushScriptDefault;
+const updateScript = drushOrder === 'updb-first' ? drushScriptUpdbFirst : drushScriptDefault;
 
-
+// Check the task's own storage and scanner before enabling maintenance mode.
+const drushScript = dedent`
+  if [ "$WEBCMS_MODEL_LIBRARY" = "1" ]; then
+    timeout 45 php scripts/ecs/check-model-library.php
+  fi
+  ${updateScript}
+`;
 
 /**
  * The main function for Drush updates. This function coordinates the three steps needed

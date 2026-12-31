@@ -15,6 +15,11 @@ approvals separately. Remote airway generation stays off.
 
 ## Before enabling scenes
 
+Use the [Terraform setup guide](../../terraform/MODEL_LIBRARY.md) to connect
+existing storage and scanning services or provision the services the site
+needs. The site settings supply the environment variables below to both
+Drupal and Drush.
+
 **Only 3D scene imports add scanning to the upload workflow.** The deployment
 locks [Upload Guard 1.1.0](https://www.drupal.org/project/upload_guard/releases/1.1.0)
 to **Explicit integrations only**. The scene importer checks the ZIP and its
