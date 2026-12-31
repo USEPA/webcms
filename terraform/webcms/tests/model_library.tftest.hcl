@@ -29,10 +29,6 @@ variables {
 }
 
 override_data {
-  target = data.aws_ssm_parameter.model_storage
-  values = { value = "{\"file_system_id\":\"fs-87654321\",\"access_point_id\":\"fsap-0123456789abcdef0\"}" }
-}
-override_data {
   target = data.aws_ssm_parameter.model_scanner
   values = { value = "{\"hostname\":\"scan.example.test\",\"port\":3310}" }
 }
@@ -49,63 +45,60 @@ run "default_off" {
   }
 }
 
-run "reject_invalid_reference" {
+run "reject_incomplete_key" {
   command = plan
   variables {
-    model_libraries = {
-      dev-en = {
-        storage = { file_system_id = "fs-12345678", access_point_id = "fs-12345678" }
-        scanner = null
-      }
-    }
+    model_libraries = { dev = { scanner = null } }
   }
   expect_failures = [var.model_libraries]
 }
 
-run "reject_url_or_bad_port" {
+run "reject_url" {
   command = plan
   variables {
-    model_libraries = {
-      dev-en = {
-        storage = null
-        scanner = { hostname = "https://example.test", port = 65536 }
-      }
-    }
+    model_libraries = { dev-en = { scanner = { hostname = "https://example.test", port = 3310 } } }
   }
   expect_failures = [var.model_libraries]
 }
 
-run "existing_services" {
+run "reject_bad_port" {
   command = plan
   variables {
-    model_libraries = {
-      dev-en = {
-        storage = { file_system_id = "fs-12345678", access_point_id = "fsap-0123456789abcdef0" }
-        scanner = { hostname = "scanner.example.test", port = 3311 }
-      }
-    }
+    model_libraries = { dev-en = { scanner = { hostname = "scanner.example.test", port = 65536 } } }
+  }
+  expect_failures = [var.model_libraries]
+}
+
+run "existing_scanner" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.drupal_s3_bucket
+    values = { value = "webcms-dev-en-uploads-fixture" }
+  }
+  variables {
+    model_libraries = { dev-en = { scanner = { hostname = "scanner.example.test", port = 3311 } } }
   }
   assert {
     condition = alltrue([for task in [aws_ecs_task_definition.drupal_task, aws_ecs_task_definition.drush_task] :
-      length(task.volume) == 1 && alltrue([for efs in one(task.volume).efs_volume_configuration :
-        efs.file_system_id == "fs-12345678" && efs.transit_encryption == "ENABLED" &&
-        one(efs.authorization_config).iam == "ENABLED" && one(efs.authorization_config).access_point_id == "fsap-0123456789abcdef0"
-        ]) && alltrue([for container in jsondecode(task.container_definitions) :
-        container.name == "nginx" ? !can(container.mountPoints) && !anytrue([for e in container.environment : startswith(e.name, "WEBCMS_MODEL_")]) :
-        (one(container.mountPoints).containerPath == "/mnt/webcms-models" && one(container.mountPoints).sourceVolume == one(task.volume).name &&
-          { for e in container.environment : e.name => e.value if startswith(e.name, "WEBCMS_MODEL_") } == {
-            WEBCMS_MODEL_LIBRARY      = "1"
-            WEBCMS_MODEL_LIBRARY_PATH = "/mnt/webcms-models"
-            WEBCMS_MODEL_CLAMAV_HOST  = "scanner.example.test"
-            WEBCMS_MODEL_CLAMAV_PORT  = "3311"
-        })
+      length(task.volume) == 0 && task.task_role_arn == data.aws_ssm_parameter.drupal_iam_task.value &&
+      alltrue([for container in jsondecode(task.container_definitions) :
+        !can(container.mountPoints) && (container.name == "nginx" ?
+          !anytrue([for e in container.environment : startswith(e.name, "WEBCMS_MODEL_") || e.name == "WEBCMS_S3_BUCKET"]) :
+          { for e in container.environment : e.name => e.value if startswith(e.name, "WEBCMS_MODEL_") || contains(["WEBCMS_S3_BUCKET", "WEBCMS_S3_REGION"], e.name) } == {
+            WEBCMS_S3_BUCKET         = "webcms-dev-en-uploads-fixture"
+            WEBCMS_S3_REGION         = "us-east-1"
+            WEBCMS_MODEL_LIBRARY     = "1"
+            WEBCMS_MODEL_CLAMAV_HOST = "scanner.example.test"
+            WEBCMS_MODEL_CLAMAV_PORT = "3311"
+          }
+        )
       ])
     ])
-    error_message = "Web and Drush must share a protected mount and scanner settings. Nginx must have neither."
+    error_message = "Drupal and Drush must share the site's existing bucket, region, role and scanner settings without changing nginx or mounting a volume."
   }
   assert {
-    condition     = length(data.aws_ssm_parameter.model_storage) + length(data.aws_ssm_parameter.model_scanner) == 0
-    error_message = "Reusing approved services must not require new infrastructure parameters."
+    condition     = length(data.aws_ssm_parameter.model_scanner) == 0
+    error_message = "An existing scanner must work without new infrastructure parameters."
   }
 }
 
@@ -113,79 +106,43 @@ run "other_language" {
   command = plan
   variables {
     lang            = "es"
-    model_libraries = { dev-en = { storage = null, scanner = null } }
+    model_libraries = { dev-en = { scanner = null } }
   }
   assert {
-    condition     = length(aws_ecs_task_definition.drupal_task.volume) == 0 && length(aws_ecs_task_definition.drush_task.volume) == 0
+    condition = length(data.aws_ssm_parameter.model_scanner) == 0 && alltrue([for task in [aws_ecs_task_definition.drupal_task, aws_ecs_task_definition.drush_task] :
+      alltrue([for container in jsondecode(task.container_definitions) :
+        !anytrue([for e in container.environment : startswith(e.name, "WEBCMS_MODEL_")])
+      ])
+    ])
     error_message = "Approval for one language must not enable another."
   }
 }
 
-run "managed_services" {
+run "managed_scanner" {
   command = plan
-  variables {
-    model_libraries = { dev-en = { storage = null, scanner = null } }
+  override_data {
+    target = data.aws_ssm_parameter.drupal_s3_bucket
+    values = { value = "webcms-stage-es-uploads-fixture" }
   }
-  assert {
-    condition = alltrue([for task in [aws_ecs_task_definition.drupal_task, aws_ecs_task_definition.drush_task] :
-      one(one(task.volume).efs_volume_configuration).file_system_id == "fs-87654321" &&
-      contains([for item in jsondecode(task.container_definitions)[0].environment : item.value if item.name == "WEBCMS_MODEL_CLAMAV_HOST"], "scan.example.test")
-    ])
-    error_message = "Both task definitions must resolve the managed service bindings."
-  }
-}
-
-run "reuse_scanner_only" {
-  command = plan
   variables {
-    model_libraries = {
-      dev-en = {
-        storage = null
-        scanner = { hostname = "existing.example.test", port = 3311 }
-      }
-    }
+    site            = "stage"
+    lang            = "es"
+    model_libraries = { stage-es = { scanner = null } }
   }
   assert {
     condition = (
-      length(data.aws_ssm_parameter.model_scanner) == 0 &&
-      one(data.aws_ssm_parameter.model_storage).name == "/webcms/test/dev/en/model-library/storage" &&
-      one(one(aws_ecs_task_definition.drupal_task.volume).efs_volume_configuration).file_system_id == "fs-87654321" &&
-      contains([for e in jsondecode(aws_ecs_task_definition.drush_task.container_definitions)[0].environment : e.value], "existing.example.test")
-    )
-    error_message = "An existing scanner must work with newly provisioned storage."
-  }
-}
-
-run "reuse_storage_only" {
-  command = plan
-  variables {
-    model_libraries = {
-      dev-en = {
-        storage = { file_system_id = "fs-12345678", access_point_id = "fsap-0123456789abcdef0" }
-        scanner = null
-      }
-    }
-  }
-  assert {
-    condition = (
-      length(data.aws_ssm_parameter.model_storage) == 0 &&
       one(data.aws_ssm_parameter.model_scanner).name == "/webcms/test/model-library/scanner" &&
-      one(one(aws_ecs_task_definition.drush_task.volume).efs_volume_configuration).file_system_id == "fs-12345678" &&
-      contains([for e in jsondecode(aws_ecs_task_definition.drupal_task.container_definitions)[0].environment : e.value], "scan.example.test")
+      data.aws_ssm_parameter.drupal_s3_bucket.name == "/webcms/test/stage/es/drupal/s3-bucket" &&
+      alltrue([for task in [aws_ecs_task_definition.drupal_task, aws_ecs_task_definition.drush_task] :
+        length(task.volume) == 0 &&
+        { for e in jsondecode(task.container_definitions)[0].environment : e.name => e.value if startswith(e.name, "WEBCMS_MODEL_") || e.name == "WEBCMS_S3_BUCKET" } == {
+          WEBCMS_S3_BUCKET         = "webcms-stage-es-uploads-fixture"
+          WEBCMS_MODEL_LIBRARY     = "1"
+          WEBCMS_MODEL_CLAMAV_HOST = "scan.example.test"
+          WEBCMS_MODEL_CLAMAV_PORT = "3310"
+        }
+      ])
     )
-    error_message = "An existing storage access point must work with the shared scanner."
+    error_message = "The shared scanner uses the environment binding while storage stays specific to the site and language."
   }
-}
-
-run "reject_shared_directory" {
-  command = plan
-  variables {
-    model_libraries = {
-      for key in ["dev-en", "stage-es"] : key => {
-        storage = { file_system_id = "fs-12345678", access_point_id = "fsap-0123456789abcdef0" }
-        scanner = null
-      }
-    }
-  }
-  expect_failures = [var.model_libraries]
 }

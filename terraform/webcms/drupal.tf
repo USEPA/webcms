@@ -20,27 +20,12 @@ resource "aws_ecs_task_definition" "drupal_task" {
     cpu_architecture        = var.cpu_architecture
   }
 
-  dynamic "volume" {
-    for_each = local.model_enabled ? [1] : []
-    content {
-      name = "model-library"
-      efs_volume_configuration {
-        file_system_id     = local.model_storage.file_system_id
-        transit_encryption = "ENABLED"
-        authorization_config {
-          access_point_id = local.model_storage.access_point_id
-          iam             = "ENABLED"
-        }
-      }
-    }
-  }
-
   container_definitions = jsonencode([
     # Drupal container. The WebCMS' Drupal container is based on an FPM-powered PHP
     # container, which means that by itself it cannot receive HTTP requests. Instead, the
     # task also includes an nginx container (see below) that "adapts" requests from HTTP
     # to FastCGI, the protocol that FPM uses.
-    merge({
+    {
       # Do not change the name of this container freely: ECS uses this as a hostname when
       # the task is launched, and it is the primary way in which two containers will be
       # able to communicate (since the IP address will vary).
@@ -68,7 +53,7 @@ resource "aws_ecs_task_definition" "drupal_task" {
           awslogs-stream-prefix = "php-fpm"
         }
       }
-    }, local.model_mount),
+    },
 
     # nginx container. As mentioned above, this container exists primarily to route
     # requests. We use nginx separately instead of, for example, Apache and mod_php

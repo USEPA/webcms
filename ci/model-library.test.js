@@ -1,11 +1,10 @@
 // Run with node --test ci/model-library.test.js and PHP 8.3.
-// An ordinary container directory can accept writes but loses them on restart.
+// Install the Drupal Composer dependencies first. The S3 test runs on loopback.
 // An open TCP port alone cannot confirm a scanner has usable signatures.
 const assert = require("node:assert/strict");
 const { execFile } = require("node:child_process");
-const { mkdtempSync, readdirSync, realpathSync, rmSync } = require("node:fs");
+const { createServer: createHttpServer } = require("node:http");
 const { createServer } = require("node:net");
-const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
 const { promisify } = require("node:util");
@@ -16,27 +15,87 @@ const php = (args, enabled = "0") => promisify(execFile)("php", args, {
   timeout: 10000,
 });
 
-test("sites without a library need no scanner or mount", async () => {
+test("sites without a library need no scanner or storage probe", async () => {
   await php([script]);
   await assert.rejects(php([script], "1"), { code: 1, stderr: /storage/ });
 });
 
-test("only the configured writable NFS mount accepts a probe", async (t) => {
-  const path = mkdtempSync(join(tmpdir(), "models-"));
-  t.after(() => rmSync(path, { recursive: true }));
-  const probe = async (mount, type, mode) => {
-    const result = await php([
-      "-r", "require $argv[1]; exit(model_storage_ready(realpath($argv[2]), $argv[3]) ? 0 : 1);",
-      script, path, `local ${mount} ${type} ${mode},sync 0 0`,
-    ]);
-    assert.equal(result.stderr, "");
-  };
-  const real = realpathSync(path);
-  await assert.rejects(probe(real, "overlay", "rw"), { code: 1 });
-  await assert.rejects(probe(real + "-old", "nfs4", "rw"), { code: 1 });
-  await assert.rejects(probe(real, "nfs4", "ro"), { code: 1 });
-  await probe(real, "nfs4", "rw");
-  assert.deepEqual(readdirSync(path), []);
+test("only accept private, readable objects and clean up after any read failure", async (t) => {
+  let failure;
+  let key;
+  let object;
+  const server = createHttpServer(async (req, res) => {
+    assert.match(req.url, /^\/site-uploads\/models-3d-scenes\/[0-9a-f]{48}\.zip(?:\?|$)/);
+    const path = req.url.split("?")[0];
+    if (req.method === "HEAD" && !req.headers.authorization) {
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(path, key);
+      res.writeHead(failure === "public" ? 200 : failure === "missing" ? 404 : 403);
+    } else {
+      assert.match(req.headers.authorization, /^AWS4-HMAC-SHA256 /);
+      if (req.method === "PUT") {
+        assert.equal(req.headers["if-none-match"], "*");
+        assert.equal(req.headers["x-amz-acl"], undefined);
+        assert.ok(req.headers["x-amz-checksum-sha256"]);
+        assert.equal(key, undefined);
+        if (failure === "write") {
+          res.writeHead(403);
+        } else {
+          key = path;
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          object = Buffer.concat(chunks);
+          assert.ok(object.length > 0);
+        }
+      } else {
+        assert.equal(path, key);
+        if (req.method === "HEAD") {
+          res.writeHead(failure === "metadata" ? 403 : 200, {
+            "Content-Length": object.length, ETag: '"fixture"',
+          });
+        } else if (req.method === "GET") {
+          assert.equal(req.headers["if-match"], '"fixture"');
+          assert.equal(req.headers.range, `bytes=0-${object.length - 1}`);
+          if (failure === "read") res.writeHead(403);
+          else res.write(failure === "corrupt" ? "wrong bytes" : object);
+        } else {
+          assert.equal(req.method, "DELETE");
+          res.writeHead(failure === "cleanup" ? 403 : 204);
+          key = undefined;
+        }
+      }
+    }
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const check = () => php([
+    "-r", `
+      require $argv[1];
+      require dirname($argv[1], 3) . '/vendor/autoload.php';
+      $opts = [
+        'region' => 'us-east-1',
+        'version' => '2006-03-01',
+        'endpoint' => $argv[2],
+        'use_path_style_endpoint' => TRUE,
+        'retries' => 0,
+      ];
+      $signed = new Aws\\S3\\S3Client($opts + ['credentials' => ['key' => 'fixture', 'secret' => 'fixture']]);
+      $anonymous = new Aws\\S3\\S3Client($opts + ['credentials' => FALSE]);
+      try {
+        exit(model_storage_ready($signed, $anonymous, 'site-uploads') ? 0 : 1);
+      }
+      catch (Aws\\S3\\Exception\\S3Exception $e) {
+        exit($e->getStatusCode() === 403 ? 1 : 2);
+      }
+    `, script, `http://127.0.0.1:${server.address().port}`,
+  ]);
+  await check();
+  assert.equal(key, undefined);
+  for (failure of ["write", "metadata", "read", "public", "missing", "corrupt", "cleanup"]) {
+    await assert.rejects(check(), { code: 1 });
+    assert.equal(key, undefined, failure);
+  }
 });
 
 test("reject a scanner outside the private network", async () => {

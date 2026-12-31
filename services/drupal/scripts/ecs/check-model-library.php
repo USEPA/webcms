@@ -9,33 +9,79 @@
 
 declare(strict_types=1);
 
+use Aws\S3\Exception\S3Exception;
+use Aws\S3\S3Client;
+
 /**
- * Requires a writable EFS mount, even if the underlying directory is writable.
+ * Verifies private access with a disposable object before accepting imports.
  */
-function model_storage_ready(string $path, string $mounts): bool {
-  if ($path === '' || realpath($path) !== $path) {
+function model_storage_ready(S3Client $signed, S3Client $anonymous, string $bucket): bool {
+  $object = [
+    'Bucket' => $bucket,
+    'Key' => 'models-3d-scenes/' . bin2hex(random_bytes(24)) . '.zip',
+  ];
+  $sample = bin2hex(random_bytes(16));
+  $signed->putObject($object + [
+    'Body' => $sample,
+    'IfNoneMatch' => '*',
+    'ContentType' => 'application/zip',
+    'CacheControl' => 'private, no-store',
+    'ChecksumSHA256' => base64_encode(hash('sha256', $sample, TRUE)),
+  ]);
+  try {
+    $head = $signed->headObject($object);
+    if (empty($head['ETag']) || $head['ContentLength'] !== strlen($sample)) {
+      return FALSE;
+    }
+    $result = $signed->getObject($object + [
+      'IfMatch' => $head['ETag'],
+      'Range' => 'bytes=0-' . (strlen($sample) - 1),
+    ]);
+    if ((string) $result['Body'] !== $sample) {
+      return FALSE;
+    }
+    // Anonymous access must be explicitly denied. A timeout proves nothing.
+    try {
+      $anonymous->headObject($object);
+      return FALSE;
+    }
+    catch (S3Exception $e) {
+      return $e->getStatusCode() === 403;
+    }
+  }
+  finally {
+    $signed->deleteObject($object);
+  }
+}
+
+/**
+ * Uses the same bucket, region and task credentials as the scene importer.
+ */
+function model_check_bucket(): bool {
+  $bucket = (string) getenv('WEBCMS_S3_BUCKET');
+  $region = (string) getenv('WEBCMS_S3_REGION');
+  if ($bucket === '' || $region === '') {
     return FALSE;
   }
 
-  foreach (explode("\n", $mounts) as $mount) {
-    $fields = explode(' ', $mount);
-    if (($fields[1] ?? '') !== $path ||
-      ($fields[2] ?? '') !== 'nfs4' ||
-      !in_array('rw', explode(',', $fields[3] ?? ''), TRUE)) {
-      continue;
-    }
-
-    // Use the same credentials as Drush and never fall back to /tmp.
-    $file = $path . '/.probe-' . bin2hex(random_bytes(16));
-    $stream = @fopen($file, 'x+b');
-    if (!$stream) {
-      return FALSE;
-    }
-    $written = @fwrite($stream, 'ok') === 2 && @fflush($stream);
-    $closed = @fclose($stream);
-    return @unlink($file) && $written && $closed;
+  require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+  $options = [
+    'version' => '2006-03-01',
+    'region' => $region,
+    'retries' => 0,
+    'http' => ['connect_timeout' => 3, 'timeout' => 5],
+  ];
+  try {
+    return model_storage_ready(
+      new S3Client($options),
+      new S3Client($options + ['credentials' => FALSE]),
+      $bucket,
+    );
   }
-  return FALSE;
+  catch (\Throwable) {
+    // Avoid exposing request headers and temporary credentials in task logs.
+    return FALSE;
+  }
 }
 
 /**
@@ -101,9 +147,8 @@ function model_scanner_ready(string $host, int $port): bool {
 }
 
 if (getenv('WEBCMS_MODEL_LIBRARY') === '1') {
-  $path = (string) getenv('WEBCMS_MODEL_LIBRARY_PATH');
-  if ($path !== '/mnt/webcms-models' || !model_storage_ready($path, (string) @file_get_contents('/proc/self/mounts'))) {
-    fwrite(STDERR, "Check the model storage mount and its write permissions.\n");
+  if (!model_check_bucket()) {
+    fwrite(STDERR, "Check private model storage, S3 permissions and access restrictions.\n");
     exit(1);
   }
 

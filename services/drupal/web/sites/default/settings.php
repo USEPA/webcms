@@ -814,10 +814,13 @@ $settings['s3fs.use_s3_for_public'] = TRUE;
 $settings['s3fs.use_s3_for_private'] = TRUE;
 $settings['s3fs.upload_as_private'] = TRUE;
 
-// Enable scene authoring only on deployments with a dedicated shared volume
-// and a scanner. Keep the site's private file backend unchanged.
+// Keep scene packages separate from the public and private S3FS folders.
 if (getenv('WEBCMS_MODEL_LIBRARY') === '1') {
-  $settings['models_3d_scene_path'] = (string) getenv('WEBCMS_MODEL_LIBRARY_PATH');
+  $settings['models_3d_scene_s3'] = [
+    'bucket' => (string) getenv('WEBCMS_S3_BUCKET'),
+    'region' => (string) getenv('WEBCMS_S3_REGION'),
+    'prefix' => 'models-3d-scenes',
+  ];
   $scanner_host = (string) getenv('WEBCMS_MODEL_CLAMAV_HOST');
   $scanner_port = getenv('WEBCMS_MODEL_CLAMAV_PORT');
   $scanner_port = $scanner_port === FALSE ? 3310 : filter_var($scanner_port, FILTER_VALIDATE_INT, [

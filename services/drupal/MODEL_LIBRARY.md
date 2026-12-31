@@ -16,9 +16,8 @@ approvals separately. Remote airway generation stays off.
 ## Before enabling scenes
 
 Use the [Terraform setup guide](../../terraform/MODEL_LIBRARY.md) to connect
-existing storage and scanning services or provision the services the site
-needs. The site settings supply the environment variables below to both
-Drupal and Drush.
+the site's existing uploads bucket and choose a private scanner. Drupal
+and Drush share these settings.
 
 **Only 3D scene imports add scanning to the upload workflow.** The deployment
 locks [Upload Guard 1.1.0](https://www.drupal.org/project/upload_guard/releases/1.1.0)
@@ -32,14 +31,18 @@ Verified Storage would also scan ordinary writes. Leave it disabled here.
 This change grants no scene export permission. If an authorized administrator
 exports a portable scene, 3D Models also checks the generated ZIP.
 
-1. Back up the database, configuration, existing files and any scene volume
-   together. Retain the previous image and environment settings.
-2. Provision a persistent directory shared by web, worker and Drush processes.
-   Use a canonical absolute path outside the web root and separate from public
-   and private files. Give only the service accounts read and write access.
-   Block public access to this directory. The dedicated `models3d://`
-   storage leaves [S3 File System](https://www.drupal.org/project/s3fs) in
-   place for ordinary files.
+1. Back up the database, configuration and uploads bucket together. Include
+   the private scene objects and any previous storage locations. Retain the
+   previous image and environment settings.
+2. Reserve `models-3d-scenes/` in the site's uploads bucket for scene packages.
+   [3D Models][scenes] uses the existing task role and AWS SDK to store
+   archives under `models3ds3://`. Keep this prefix out of public policies,
+   proxies and signed download rules. Leave [S3 File System](https://www.drupal.org/project/s3fs)
+   in place for ordinary files. Follow the [private S3 storage guide][storage].
+   Each task needs a private temporary directory with file locking and hard
+   links. Allow up to 256 MiB for the archive cache per service user, plus
+   space for active imports. Existing archives keep their original locations.
+   Keep the bucket name and object keys intact when restoring a backup.
 3. Restrict the ClamAV daemon to a private network and trusted clients.
    Confirm that `VERSION` reports signatures no more than 48 hours old.
    Set `StreamMaxLength` and `MaxFileSize` to at least 96 MiB. A scene ZIP
@@ -69,7 +72,8 @@ archive contents and inventory files out of the repository.
 | Variable | Value |
 | --- | --- |
 | `WEBCMS_MODEL_LIBRARY` | Set to `1` to enable the split. Leave unset for a new site without scenes. |
-| `WEBCMS_MODEL_LIBRARY_PATH` | Absolute path to the existing shared directory. |
+| `WEBCMS_S3_BUCKET` | Existing uploads bucket for this site and language. |
+| `WEBCMS_S3_REGION` | Existing region of the uploads bucket. |
 | `WEBCMS_MODEL_CLAMAV_HOST` | Private scanner hostname without a URL scheme or credentials. |
 | `WEBCMS_MODEL_CLAMAV_PORT` | TCP port from 1 to 65535. Omit for 3310. |
 
@@ -81,14 +85,15 @@ archive contents and inventory files out of the repository.
    [standard update stage](../../docs/cicd-pipeline.md) and compare
    `drush config:status` with the predeployment baseline.
 3. Check **Reports → Status report** and **Configuration → Media → Upload Guard**.
-   Confirm the scanner is ready, the mount is writable and a small test scene
-   saved on one replica opens on another. After approving the inventory in
-   staging, repeat the import. Confirm the approval survives and neither the
-   main export nor the [split export](config/model_library) contains the inventory.
+   Confirm the scanner is ready and a small test scene saved on one replica
+   opens on another. Verify that anonymous requests for its S3 object fail.
+   After approving the inventory in staging, repeat the import. Confirm that
+   the approval survives and neither the main export nor the
+   [split export](config/model_library) contains the inventory.
 
 ## Prepare the Human Respiratory System Model
 
-This workflow requires [3D Models 2.0.0](https://www.drupal.org/project/models_3d/releases/2.0.0).
+This workflow requires [3D Models 2.1.0](https://www.drupal.org/project/models_3d/releases/2.1.0).
 The site builder needs the original `3dhrs.zip` and a separate
 [version 2 interaction profile][profiles] from the model owner. The JSON
 inventory maps the parts to the model’s controls. The viewer uses these
@@ -157,13 +162,14 @@ Unpublish the scene Media and any separate supplement to withdraw their
 geometry. Removing a block affects only its page. Withdrawing the profile
 alone leaves the standard viewer available. Keep the split enabled while saved
 scenes depend on it. For a rollback, pause writes and restore the matching
-database, scene volume, files, environment and images together. Verify
+database, uploads, environment and images together. Verify
 existing uploads and page access before resuming writes. For permanent
 removal, preserve the originals and revisions, migrate dependent content
 and follow the [configuration removal workflow](CONFIG_SYNC_WORKFLOW.md)
 before removing any packages.
 
-[scenes]: https://git.drupalcode.org/project/models_3d/-/blob/2.x/modules/models_3d_scene/README.md
+[storage]: https://git.drupalcode.org/project/models_3d/-/blob/2.1.0/modules/models_3d_scene/README.md#private-amazon-s3-storage
+[scenes]: https://git.drupalcode.org/project/models_3d/-/blob/2.1.0/modules/models_3d_scene/README.md
 [interactions]: https://git.drupalcode.org/project/models_3d/-/blob/2.x/modules/models_3d_interactions/README.md
 [upgrade]: https://git.drupalcode.org/project/models_3d/-/blob/2.x/UPGRADE.md
 [profiles]: https://git.drupalcode.org/project/models_3d/-/blob/2.x/modules/models_3d_interactions/PROFILES.md
